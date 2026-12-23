@@ -1,0 +1,14 @@
+{
+  "name": "saas-laboratorios",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test pruebas/*.test.mjs",
+    "test:real": "node --test pruebas/real/cuentas.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "supabase": "3.7.0"
+  },
+  "license": "UNLICENSED"
+}

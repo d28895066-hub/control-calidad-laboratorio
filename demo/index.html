@@ -1,0 +1,1292 @@
+<!DOCTYPE html>
+<html lang="es" data-type="software">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="page-type" content="software">
+<meta name="site-kind" content="software">
+<title>Analiza tu Excel · Control de calidad</title>
+<meta name="description" content="Sube el Excel de tus indicadores o tu control de calidad y en unos minutos ves un tablero de muestra con 3 conclusiones sobre tu laboratorio.">
+<meta name="theme-color" content="#000000">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap" rel="stylesheet">
+<!--
+  Prototipo de la página "Analiza tu Excel".
+  No envía nada a ningún servidor: el Excel se lee y se analiza en el navegador con SheetJS.
+  Análisis: regla 1-3s contra los meses anteriores, Grubbs con 7 lecturas o más, CV del mes frente al CV acumulado (meta propia)
+  y semáforo de indicadores frente a la meta del archivo o al promedio propio. Las columnas de pacientes no se leen ni se muestran.
+  Supuestos marcados con data-assumed: límite de 10 MB (pendiente de decidir en el plan).
+-->
+<style>
+  :root {
+    --bg: #000; --ink: #fff; --text: #e6e6e6; --muted: #9a9a9a;
+    --action: #8052ff; --action-hover: #6b3df0; --accent-text: #a78bff; --amber: #ffb829;
+    --surface: #14141b; --surface-2: #1b1b24; --line: #24242e; --error: #ff7a7f;
+    --ok: #2bb673; --warn: #ffb829; --bad: #ff5a5f;
+    --wrap: 1120px; --gutter: clamp(20px, 5vw, 48px);
+    --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 var(--gutter); }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
+  .skip { position: absolute; left: var(--gutter); top: -60px; z-index: 30; background: var(--ink); color: #000; padding: 12px 16px; border-radius: 12px; font-weight: 600; text-decoration: none; }
+  .skip:focus { top: 12px; }
+
+  header .bar { display: flex; align-items: center; justify-content: space-between; height: 84px; }
+  .logo { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); font-size: 17px; font-weight: 600; min-height: 44px; }
+  .volver { color: var(--muted); font-size: 14px; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+  .volver:hover { color: var(--ink); }
+
+  main { padding: 32px 0 96px; }
+  h1 { margin: 0; color: var(--ink); font-weight: 400; font-size: clamp(36px, 4.6vw, 60px); line-height: 1.05; letter-spacing: -0.04em; }
+  .sub { margin: 20px 0 0; max-width: 52ch; font-size: 18px; font-weight: 300; line-height: 1.55; }
+  h2 { margin: 0 0 8px; color: var(--ink); font-weight: 400; font-size: 26px; letter-spacing: -0.02em; }
+  h2:focus { outline: none; }
+  p { line-height: 1.55; }
+  .ayuda { margin: 0 0 28px; color: var(--muted); font-size: 15px; font-weight: 300; }
+
+  /* Pasos */
+  .pasos { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 48px 0 24px; padding: 0; counter-reset: p; }
+  .pasos li { counter-increment: p; border-top: 2px solid var(--line); padding-top: 12px; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+  .pasos li::before { content: counter(p, decimal-leading-zero) " "; }
+  .pasos li[data-estado="hecho"] { border-color: var(--accent-text); color: var(--text); }
+  .pasos li[aria-current="step"] { border-color: var(--action); color: var(--ink); }
+
+  .tarjeta { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: clamp(24px, 4vw, 48px); }
+  [hidden] { display: none !important; }
+
+  /* Formulario */
+  .campos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px 24px; }
+  .campo { display: flex; flex-direction: column; gap: 8px; }
+  .campo label { color: var(--ink); font-size: 15px; }
+  .campo .nota { color: var(--muted); font-size: 13px; }
+  input[type="text"], input[type="email"], input[type="tel"], select {
+    min-height: 48px; padding: 12px 14px; border-radius: 12px; border: 1px solid #34343f; background: #0c0c11; color: var(--ink);
+    font: 400 16px/1.3 var(--font); transition: border-color .2s;
+  }
+  input:hover, select:hover { border-color: #4a4a58; }
+  input:focus-visible, select:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; border-color: transparent; }
+  [aria-invalid="true"] { border-color: var(--error) !important; }
+  .error { color: var(--error); font-size: 14px; margin: 0; }
+  .error:empty { display: none; }
+  .check { display: flex; gap: 12px; align-items: flex-start; font-size: 15px; }
+  .check input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--action); flex: none; }
+  .check a { color: var(--accent-text); }
+
+  .acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; margin-top: 32px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 14px 24px; border-radius: 24px; background: var(--action);
+    color: #fff; font: 600 14px/1 var(--font); letter-spacing: 0.03em; text-transform: uppercase; text-decoration: none; border: 0; cursor: pointer; transition: background-color .2s, transform .12s; }
+  .btn:hover { background: var(--action-hover); }
+  .btn:active { transform: translateY(1px) scale(.98); }
+  .btn[disabled] { opacity: .45; cursor: not-allowed; }
+  .link { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink); font: 400 15px var(--font); min-height: 44px; display: inline-flex; align-items: center; gap: 8px; text-decoration: none;
+    background-image: linear-gradient(currentColor, currentColor); background-position: 0 calc(100% - 10px); background-size: 0 1px; background-repeat: no-repeat; transition: background-size .25s; }
+  .link:hover { background-size: 100% 1px; }
+
+  /* Subir archivo */
+  .aviso { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 20px; padding: 14px 16px; border-radius: 12px; background: rgba(255,184,41,.08); border: 1px solid rgba(255,184,41,.35); color: var(--text); font-size: 15px; }
+  .aviso svg { flex: none; color: var(--amber); margin-top: 1px; }
+  .zona { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 220px; padding: 24px;
+    border: 1.5px dashed #3a3a48; border-radius: 16px; background: #0c0c11; text-align: center; cursor: pointer; transition: border-color .2s, background-color .2s; }
+  .zona:hover, .zona.encima { border-color: var(--accent-text); background: #111118; }
+  .zona:focus-within { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  .zona input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .zona strong { color: var(--ink); font-weight: 400; font-size: 18px; }
+  .zona span { color: var(--muted); font-size: 14px; }
+  .archivo { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 12px 16px; border-radius: 12px; background: var(--surface-2); font-size: 15px; }
+  .archivo .nombre { color: var(--ink); overflow-wrap: anywhere; }
+  .archivo .peso { color: var(--muted); margin-left: auto; white-space: nowrap; }
+
+  /* Revisión */
+  .cargando { display: flex; align-items: center; gap: 14px; font-size: 17px; }
+  .giro { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #34343f; border-top-color: var(--accent-text); animation: gira .8s linear infinite; }
+  @keyframes gira { to { transform: rotate(360deg); } }
+  .hallazgos { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .hallazgos li { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border-radius: 12px; background: var(--surface-2); font-size: 16px; }
+  .hallazgos .marca { flex: none; width: 10px; height: 10px; border-radius: 50%; margin-top: 7px; }
+  .hallazgos .duda { flex-direction: column; }
+  .hallazgos .duda select { max-width: 320px; width: 100%; }
+
+  /* Resultado: tablero de muestra (aquí sí van los colores del semáforo) */
+  .muestra { display: inline-flex; margin: 0 0 16px; padding: 6px 10px; border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 13px; }
+  .tablero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 24px; margin-top: 24px; }
+  .bloque { background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  .bloque h3 { margin: 0 0 14px; color: var(--ink); font-weight: 400; font-size: 17px; }
+  .semaforo { list-style: none; margin: 0; padding: 0; }
+  .semaforo li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+  .semaforo li:first-child { border-top: 0; }
+  .semaforo .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .semaforo .valor { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .solo-lector { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .tendencia svg { display: block; width: 100%; height: auto; }
+  .leyenda { display: flex; gap: 16px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+  .leyenda span::before { content: ""; display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: middle; background: currentColor; }
+  .conclusiones { grid-column: 1 / -1; }
+  .conclusiones ol { margin: 0; padding-left: 20px; display: grid; gap: 12px; font-size: 16px; line-height: 1.55; }
+  .conclusiones li::marker { color: var(--accent-text); }
+  .llamado { margin-top: 32px; padding-top: 28px; border-top: 1px solid var(--line); }
+  .llamado p.q { margin: 0; color: var(--ink); font-size: 22px; letter-spacing: -0.01em; }
+  .pie-nota { margin: 16px 0 0; color: var(--muted); font-size: 13px; }
+
+  /* Revisión de hojas y columnas del archivo real */
+  .formato { margin: 0 0 20px; color: var(--muted); font-size: 15px; line-height: 1.55; }
+  .formato a { color: var(--accent-text); }
+  .hoja { background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin-top: 16px; }
+  .hoja-cab { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .hoja h3 { margin: 0; color: var(--ink); font-weight: 400; font-size: 18px; overflow-wrap: anywhere; }
+  .tipo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
+  .hoja .hallazgos li { background: #111118; }
+  .sentidos { margin-top: 16px; display: grid; gap: 14px; }
+  .sentidos p { margin: 0; font-size: 15px; }
+  .sentidos .campo { max-width: 420px; }
+  .columnas { margin-top: 12px; }
+  .columnas summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--accent-text); font-size: 15px; }
+  .tabla { overflow-x: auto; }
+  .tablero > *, .hoja, .sentidos .campo { min-width: 0; }
+  .semaforo li > span:nth-child(2), .sentidos label { overflow-wrap: anywhere; }
+  #paso-3 select, #paso-4 select { max-width: 100%; }
+  .tipo { max-width: 100%; }
+  .tipo select { min-width: 0; flex: 1 1 12em; }
+  .mapa, .aberrantes { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .mapa th, .mapa td, .aberrantes th, .aberrantes td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .mapa th, .aberrantes th { color: var(--ink); font-weight: 600; font-size: 14px; }
+  .mapa td:first-child { overflow-wrap: anywhere; }
+  .mapa select { min-height: 40px; padding: 8px 10px; font-size: 14px; width: 100%; max-width: 260px; }
+  .no-se-lee { color: var(--error); font-size: 14px; }
+  .aberrantes td.num { font-variant-numeric: tabular-nums; color: var(--ink); }
+  .tend-cab { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .tend-cab h3 { margin: 0 !important; }
+  .tend-cab select { min-height: 40px; padding: 8px 10px; font-size: 14px; max-width: 100%; }
+  .ancho { grid-column: 1 / -1; }
+  .mas { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+
+  @media (max-width: 760px) {
+    .campos, .tablero { grid-template-columns: 1fr; }
+    .pasos li { font-size: 0; }
+    .pasos li::before { font-size: 13px; }
+    .acciones { flex-direction: column; align-items: stretch; }
+    .acciones .btn { width: 100%; }
+    .acciones .link { justify-content: center; }
+  }
+  @media (prefers-reduced-motion: reduce) { .giro { animation: none; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header>
+  <div class="wrap bar">
+    <a class="logo" href="./" aria-label="Control de calidad, inicio">
+      <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8052ff"/><stop offset="1" stop-color="#15846e"/></linearGradient></defs>
+        <path d="M3 21 L13 4 L23 21 Z" fill="none" stroke="url(#lg)" stroke-width="2.4" stroke-linejoin="round"/>
+        <circle cx="13" cy="15.5" r="2.6" fill="#ffb829"/>
+      </svg>
+      Control de calidad
+    </a>
+  </div>
+</header>
+
+<main id="contenido">
+  <div class="wrap">
+    <h1>Analiza tu Excel</h1>
+    <p class="sub">Sube el archivo donde llevas tus indicadores o tu control de calidad. En unos minutos ves un tablero de muestra con 3 conclusiones sobre tu laboratorio.</p>
+
+    <ol class="pasos" aria-label="Pasos">
+      <li aria-current="step">Subir el archivo</li>
+      <li>Revisión</li>
+      <li>Resultado</li>
+    </ol>
+
+    <!-- Paso 2 -->
+    <section class="paso tarjeta" id="paso-2" aria-labelledby="h-2">
+      <h2 id="h-2" tabindex="-1">Subir el archivo</h2>
+      <p class="ayuda">Excel (.xlsx, .xls) o CSV, hasta <span data-assumed="limite-mb">10</span> MB. El archivo se lee en tu navegador.</p>
+      <p class="formato">Leemos dos formas: <strong style="color:var(--text);font-weight:600">lecturas de control</strong>, una fila por lectura con fecha, analito, nivel y valor; e <strong style="color:var(--text);font-weight:600">indicadores</strong>, una fila por indicador y mes con el valor o el numerador y el denominador, o los meses en columnas.</p>
+      <p class="aviso">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5l8 14H2zM10 8v4M10 14.5v.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Sube solo conteos y lecturas de control. No incluyas nombres ni documentos de pacientes.</span>
+      </p>
+      <label class="zona" id="zona">
+        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path d="M18 24V8M11 15l7-7 7 7M7 27v2h22v-2" fill="none" stroke="#a78bff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <strong>Arrastra tu archivo aquí o haz clic para buscarlo</strong>
+        <span>.xlsx · .xls · .csv</span>
+        <input id="archivo" type="file" accept=".xlsx,.xls,.csv" aria-describedby="e-archivo">
+      </label>
+      <div class="archivo" id="elegido" hidden>
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2h7l4 4v12H5zM12 2v4h4" fill="none" stroke="#a78bff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        <span class="nombre" id="nombre-archivo"></span><span class="peso" id="peso-archivo"></span>
+      </div>
+      <p class="ayuda" style="margin-top:12px">¿No tienes uno a la mano? <a class="link" href="ejemplo.xlsx" download>Descarga el ejemplo con datos inventados</a> y súbelo.</p>
+      <p class="error" id="e-archivo" aria-live="polite" style="margin-top:12px"></p>
+      <div class="acciones">
+        <button class="btn" id="analizar" type="button" disabled>Analizar archivo</button>
+      </div>
+    </section>
+
+    <!-- Paso 3 -->
+    <section class="paso tarjeta" id="paso-3" aria-labelledby="h-3" hidden>
+      <h2 id="h-3" tabindex="-1">Revisión</h2>
+      <div id="leyendo" class="cargando" role="status"><span class="giro" aria-hidden="true"></span>Leyendo tu archivo… Esto toma menos de un minuto.</div>
+      <div id="revision" hidden>
+        <p class="ayuda">Revisa lo que encontramos en cada hoja. Si algo no está bien, corrige qué dato tiene cada columna.</p>
+        <div id="hojas"></div>
+        <p class="error" id="e-revision" aria-live="polite" style="margin-top:16px"></p>
+        <div class="acciones">
+          <button class="btn" id="ver" type="button">Sí, ver el análisis</button>
+          <button class="link" type="button" data-volver="2">Subir otro archivo</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Paso 4 -->
+    <section class="paso tarjeta" id="paso-4" aria-labelledby="h-4" hidden>
+      <h2 id="h-4" tabindex="-1">Así va tu laboratorio</h2>
+      <p class="muestra">Calculado en tu navegador: el archivo no se envió a ningún lado</p>
+      <p class="ayuda" id="mes-analizado"></p>
+      <div class="tablero">
+        <div class="bloque">
+          <h3>Semáforo del mes</h3>
+          <ul class="semaforo" id="semaforo"></ul>
+          <p class="mas" id="semaforo-mas" hidden></p>
+        </div>
+        <div class="bloque tendencia">
+          <div class="tend-cab">
+            <h3>Tendencia, últimos 12 meses</h3>
+            <select id="serie" aria-label="Qué indicador o analito ver en la tendencia"></select>
+          </div>
+          <svg id="grafica" viewBox="0 0 400 180" role="img"></svg>
+          <div class="leyenda" id="leyenda"></div>
+        </div>
+        <div class="bloque ancho" id="bloque-aberrantes" hidden>
+          <h3>Valores aberrantes y reglas de Westgard del mes</h3>
+          <div class="tabla">
+            <table class="aberrantes">
+              <thead><tr><th scope="col">Fecha</th><th scope="col">Analito y nivel</th><th scope="col">Valor</th><th scope="col">Por qué</th></tr></thead>
+              <tbody id="aberrantes"></tbody>
+            </table>
+          </div>
+          <p class="mas" id="aberrantes-mas" hidden></p>
+          <p class="mas">No borramos ningún valor.</p>
+        </div>
+        <div class="bloque ancho" id="bloque-cce" hidden>
+          <h3>Control externo: no conformes y datos por revisar</h3>
+          <div class="tabla">
+            <table class="aberrantes">
+              <thead><tr><th scope="col">Hoja</th><th scope="col">Analito</th><th scope="col">Resultado</th><th scope="col">Por qué</th></tr></thead>
+              <tbody id="cce"></tbody>
+            </table>
+          </div>
+          <p class="mas" id="cce-mas" hidden></p>
+          <p class="mas">Usamos el criterio de cada hoja: |SDI| menor que 2 y sesgo dentro de la meta de la columna de metas. En concordancia y resultado contra referencia, el C o NC lo pone la hoja.</p>
+        </div>
+        <div class="bloque conclusiones">
+          <h3 id="titulo-conclusiones">3 conclusiones</h3>
+          <ol id="conclusiones"></ol>
+        </div>
+      </div>
+      <div class="llamado">
+        <p class="pie-nota">Tu archivo no se envió ni se guardó. Si recargas la página, tendrás que subirlo otra vez.</p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" crossorigin="anonymous"></script>
+<script>
+(() => {
+  const LIMITE_MB = 10; // shortcut: límite supuesto.
+  const pasos = [...document.querySelectorAll('.paso')];
+  const marcas = [...document.querySelectorAll('.pasos li')];
+  const ir = (n) => {
+    pasos.forEach((p, i) => { p.hidden = i !== n - 2; });
+    marcas.forEach((m, i) => {
+      if (i === n - 2) m.setAttribute('aria-current', 'step'); else m.removeAttribute('aria-current');
+      m.dataset.estado = i < n - 2 ? 'hecho' : '';
+    });
+    document.getElementById('h-' + n).focus();
+  };
+  document.querySelectorAll('[data-volver]').forEach((b) => b.addEventListener('click', () => ir(+b.dataset.volver)));
+
+  // Paso 2: elegir o soltar el archivo y revisar tipo y tamaño.
+  const input = document.getElementById('archivo'), zona = document.getElementById('zona'), boton = document.getElementById('analizar');
+  const err = document.getElementById('e-archivo');
+  const peso = (b) => b < 1024 * 1024 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
+  function revisar(f) {
+    let msg = '';
+    if (!/\.(xlsx|xls|csv)$/i.test(f.name)) msg = 'Este archivo no es un Excel ni un CSV. Sube un archivo .xlsx, .xls o .csv.';
+    else if (f.size > LIMITE_MB * 1024 * 1024) msg = `El archivo pesa más de ${LIMITE_MB} MB. Quita las hojas que no usas.`;
+    else if (f.size === 0) msg = 'No encontramos números en este archivo. Revisa que sea el archivo correcto o escríbenos y te ayudamos.';
+    err.textContent = msg;
+    document.getElementById('elegido').hidden = !!msg;
+    document.getElementById('nombre-archivo').textContent = f.name;
+    document.getElementById('peso-archivo').textContent = peso(f.size);
+    boton.disabled = !!msg;
+  }
+  input.addEventListener('change', () => input.files[0] && revisar(input.files[0]));
+  ['dragenter', 'dragover'].forEach((t) => zona.addEventListener(t, (e) => { e.preventDefault(); zona.classList.add('encima'); }));
+  ['dragleave', 'drop'].forEach((t) => zona.addEventListener(t, () => zona.classList.remove('encima')));
+  zona.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { input.files = e.dataTransfer.files; revisar(f); } });
+
+  // ================= Lectura real del archivo: todo ocurre en el navegador, nada se envía =================
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, ...hijos) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v; // todo lo que viene del archivo entra como texto, nunca como HTML
+      else if (k === 'style' || k === 'for' || k === 'role' || k.startsWith('aria-') || k.startsWith('data-')) e.setAttribute(k, v);
+      else e[k] = v;
+    }
+    for (const h of hijos) if (h != null) e.append(h);
+    return e;
+  };
+  const fuerte = (t) => el('strong', { text: t });
+
+  const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+  const MES_LARGO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const ANO = new Date().getFullYear();
+  const mesCorto = (k) => `${MES[k % 12]} ${String(Math.floor(k / 12)).slice(2)}`;
+  const mesLargo = (k) => `${MES_LARGO[k % 12]} de ${Math.floor(k / 12)}`;
+  const fmt = (x, max = 2, min = 0) => x == null || !isFinite(x) ? '—' : x.toLocaleString('es-CO', { minimumFractionDigits: min, maximumFractionDigits: max });
+  const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim();
+  const mayor = (xs) => xs.reduce((a, b) => (b > a ? b : a), -Infinity);
+  const menor = (xs) => xs.reduce((a, b) => (b < a ? b : a), Infinity);
+  const agrupar = (xs, f) => { const m = new Map(); for (const x of xs) { const k = f(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
+
+  // Un solo lector de números para todo: admite coma decimal ("3,1"), miles ("1.234,5") y "84 %".
+  function aNumero(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    if (typeof v !== 'string') return null;
+    let s = v.trim().replace(/[\s%]/g, '');
+    if (!/^[-+]?[\d.,]*\d[\d.,]*$/.test(s)) return null;
+    const comas = (s.match(/,/g) || []).length, puntos = (s.match(/\./g) || []).length;
+    if (comas && puntos) s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    else if (comas > 1) s = s.replace(/,/g, '');
+    else if (puntos > 1) s = s.replace(/\./g, '');
+    else if (comas === 1) s = s.replace(',', '.');
+    const n = Number(s);
+    return isFinite(n) ? n : null;
+  }
+
+  // Fechas: Date de Excel, número de serie, "03/11/2026" (día/mes), "2026-11-03", "11/2026", "nov-2026", "noviembre".
+  // Devuelve { k: año*12 + mes (0-11), dia } o { k: null, m } si no trae año.
+  function aFecha(v) {
+    if (v instanceof Date && !isNaN(v)) { const d = new Date(v.getTime() + 12 * 3600e3); return d.getFullYear() < 1990 ? { k: null, m: d.getMonth(), dia: d.getDate() } : { k: d.getFullYear() * 12 + d.getMonth(), dia: d.getDate() }; } // +12 h: tolera fechas a medianoche UTC; año 1900 = fecha escrita sin año
+    if (typeof v === 'number') {
+      if (v > 20000 && v < 80000) { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5); return { k: d.getUTCFullYear() * 12 + d.getUTCMonth(), dia: d.getUTCDate() }; }
+      return null;
+    }
+    if (typeof v !== 'string') return null;
+    const t = norm(v.trim().replace(/^(\d{4}-\d{1,2}-\d{1,2})[ T].*$/, '$1').replace(/^(\d{1,2}\/\d{1,2}\/\d{2,4})\s.*$/, '$1')).replace(/ de /g, ' ').split(' ').filter(Boolean);
+    const ano = (x) => (x.length === 4 ? +x : x.length === 2 ? 2000 + +x : NaN);
+    const nombreMes = (x) => { const i = MES.indexOf(x.slice(0, 3)); return i >= 0 && /^[a-z]+$/.test(x) && MES_LARGO[i].startsWith(x) ? i : -1; };
+    const num = (x) => /^\d+$/.test(x);
+    let y, m, d = null;
+    if (t.length === 3 && t.every(num)) { if (t[0].length === 4) [y, m, d] = [+t[0], +t[1], +t[2]]; else [d, m, y] = [+t[0], +t[1], ano(t[2])]; }
+    else if (t.length === 2 && t.every(num)) { if (t[0].length === 4) [y, m] = [+t[0], +t[1]]; else if (t[1].length === 4) [m, y] = [+t[0], +t[1]]; else return null; }
+    else if (t.length >= 1 && t.length <= 2 && nombreMes(t[0]) >= 0) { m = nombreMes(t[0]) + 1; if (t.length === 1) return { k: null, m: m - 1 }; if (!num(t[1])) return null; y = ano(t[1]); }
+    else if (t.length === 2 && /^\d{4}$/.test(t[0]) && nombreMes(t[1]) >= 0) { y = +t[0]; m = nombreMes(t[1]) + 1; }
+    else return null;
+    if (!(m >= 1 && m <= 12) || !(y > 1990 && y < 2100) || (d != null && !(d >= 1 && d <= 31))) return null;
+    return { k: y * 12 + m - 1, dia: d };
+  }
+
+  // ---------- Estadística ----------
+  const media = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+  const de = (a) => { if (a.length < 2) return 0; const m = media(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1)); };
+  const cvDe = (a) => { const m = media(a); return a.length >= 2 && m ? (de(a) / Math.abs(m)) * 100 : null; };
+  // Valores críticos de Grubbs, dos colas, alfa 0,05 (tabla publicada; comprobada contra la fórmula con la t de Student).
+  const GRUBBS = [[7, 2.020], [8, 2.126], [9, 2.215], [10, 2.290], [11, 2.355], [12, 2.412], [13, 2.462], [14, 2.507], [15, 2.549], [16, 2.585], [17, 2.620], [18, 2.651], [19, 2.681], [20, 2.709], [21, 2.733], [22, 2.758], [23, 2.781], [24, 2.802], [25, 2.822], [26, 2.841], [27, 2.859], [28, 2.876], [29, 2.893], [30, 2.908], [35, 2.979], [40, 3.036], [50, 3.128], [60, 3.199], [70, 3.257], [80, 3.305], [90, 3.347], [100, 3.383]];
+  function gCritico(n) {
+    if (n < 7) return null;
+    for (let i = 0; i < GRUBBS.length; i++) {
+      const [ni, gi] = GRUBBS[i];
+      if (n === ni) return gi;
+      if (n < ni) { const [n0, g0] = GRUBBS[i - 1]; return g0 + ((gi - g0) * (n - n0)) / (ni - n0); }
+    }
+    return GRUBBS[GRUBBS.length - 1][1]; // shortcut: con más de 100 lecturas usa el valor de 100 (marca algo de más); calcularlo con la t de Student si pasa seguido.
+  }
+  // Prueba F (CV del mes contra la meta): beta incompleta regularizada y log-gamma de Lanczos (Numerical Recipes).
+  function lgamma(z) {
+    const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+    if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lgamma(1 - z);
+    z -= 1;
+    let x = c[0];
+    for (let i = 1; i < 9; i++) x += c[i] / (z + i);
+    const t = z + 7.5;
+    return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
+  }
+  function betaInc(a, b, x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    const chico = (v) => (Math.abs(v) < 1e-30 ? 1e-30 : v);
+    const fc = (a, b, x) => {
+      let c = 1, d = 1 / chico(1 - ((a + b) * x) / (a + 1)), h = d;
+      for (let m = 1; m <= 300; m++) {
+        const m2 = 2 * m;
+        let aa = (m * (b - m) * x) / ((a - 1 + m2) * (a + m2));
+        d = 1 / chico(1 + aa * d); c = chico(1 + aa / c); h *= d * c;
+        aa = (-(a + m) * (a + b + m) * x) / ((a + m2) * (a + 1 + m2));
+        d = 1 / chico(1 + aa * d); c = chico(1 + aa / c);
+        const paso = d * c; h *= paso;
+        if (Math.abs(paso - 1) < 1e-12) break;
+      }
+      return h;
+    };
+    const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+    return x < (a + 1) / (a + b + 2) ? (bt * fc(a, b, x)) / a : 1 - (bt * fc(b, a, 1 - x)) / b;
+  }
+  const fCdf = (f, d1, d2) => betaInc(d1 / 2, d2 / 2, (d1 * f) / (d1 * f + d2));
+
+  // Grubbs iterativo: prueba el valor más alejado, lo marca si es aberrante y repite mientras queden 7 lecturas o más.
+  function grubbs(xs) {
+    const quedan = xs.map((v, i) => ({ v, i })), fuera = [];
+    while (quedan.length >= 7) {
+      const vs = quedan.map((q) => q.v), m = media(vs), s = de(vs);
+      if (!s) break;
+      let k = 0;
+      quedan.forEach((q, j) => { if (Math.abs(q.v - m) > Math.abs(quedan[k].v - m)) k = j; });
+      if (Math.abs(quedan[k].v - m) / s > gCritico(quedan.length)) fuera.push(quedan.splice(k, 1)[0].i); else break;
+    }
+    return fuera;
+  }
+
+  // ---------- Columnas ----------
+  const ROLES = {
+    analito: { nombre: 'Analito', claves: ['analito', 'analitos', 'prueba', 'examen', 'parametro', 'analyte', 'test'] },
+    nivel: { nombre: 'Nivel de control', claves: ['nivel', 'nivel de control', 'nivel control', 'control', 'level'] },
+    lote: { nombre: 'Lote', claves: ['lote', 'lote de control', 'lote control', 'lot'] },
+    fecha: { nombre: 'Fecha o mes', claves: ['fecha', 'dia', 'date', 'mes', 'periodo', 'month', 'fecha de lectura', 'fecha de corrida'] },
+    valor: { nombre: 'Valor', claves: ['valor', 'resultado', 'lectura', 'value', 'result', 'medicion', 'porcentaje', '%'] },
+    indicador: { nombre: 'Indicador', claves: ['indicador', 'indicadores', 'nombre del indicador', 'nombre indicador', 'indicator'] },
+    numerador: { nombre: 'Numerador', claves: ['numerador', 'eventos', 'casos', 'no conformes', 'cantidad'] },
+    denominador: { nombre: 'Denominador', claves: ['denominador', 'total', 'base', 'total de muestras', 'total muestras'] },
+    meta: { nombre: 'Meta', claves: ['meta', 'objetivo', 'estandar', 'limite', 'target'] },
+    valido: { nombre: 'Corrida válida (S/N)', claves: ['valido', 'valido s n', 'valida', 'valida s n', 'corrida valida', 'aceptado', 'aceptada'] },
+    lecturas: { nombre: 'Lecturas de este analito', claves: [] }, // un analito por columna: puede haber varias
+  };
+  // Planillas de control con un nivel por columna: "Control Nivel 1", "Nivel 2", "Control 3", "Nivel bajo". No toca "IDE Control 1" (índice de desvío).
+  const NIVEL_COL = /^(?:control (?:de )?)?(?:nivel|level) ?(\d|i{1,3}|bajo|normal|medio|alto|patologico)$|^control ?(\d)$/;
+  const nivelDeTitulo = (t) => { const m = norm(t).match(NIVEL_COL); return m ? (m[1] || m[2]) : null; };
+  const USO = { control: ['analito', 'nivel', 'lote', 'fecha', 'valor', 'valido'], niveles: ['analito', 'lote', 'fecha', 'valido'], indicadores: ['indicador', 'fecha', 'valor', 'numerador', 'denominador', 'meta'], ancho: ['indicador', 'meta'], porColumna: ['lecturas', 'nivel', 'lote', 'fecha', 'valido'] };
+  const PACIENTE = /\b(paciente|pacientes|apellido|apellidos|nombre|nombres|documento|cedula|identificacion|historia|hc|cc|telefono|celular|direccion|correo|email|nacimiento|edad|sexo|eps|afiliado)\b/;
+
+  // Solo para columnas sin título conocido. Nunca se muestra un valor de estas columnas.
+  function pareceDePaciente(valores) {
+    const m = valores.filter((v) => v != null && v !== '').slice(0, 60);
+    if (m.length < 3) return '';
+    const parte = (f) => m.filter(f).length / m.length;
+    if (parte((v) => /^\d{6,10}$/.test(String(v).trim())) >= 0.5) return 'parece tener números de documento';
+    if (parte((v) => typeof v === 'string' && /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)+$/.test(v.trim())) >= 0.5) return 'parece tener nombres de personas';
+    if (parte((v) => /@/.test(String(v))) >= 0.3) return 'parece tener correos';
+    return '';
+  }
+
+  // La fila de títulos es la que más títulos conocidos tiene (datos, niveles o meses), aunque la hoja traiga antes
+  // encabezados del equipo, tablas de lotes o resúmenes. Sin ninguno conocido, la primera fila con 2 títulos o más.
+  const CLAVES = new Set(Object.values(ROLES).flatMap((r) => r.claves));
+  function filaTitulos(filas) {
+    let mejor = -1, puntos = 0, primera = -1;
+    for (let i = 0; i < Math.min(200, filas.length); i++) {
+      const llenas = (filas[i] || []).filter((v) => v != null && v !== '');
+      const titulos = llenas.filter((v) => v instanceof Date || (typeof v === 'string' && aNumero(v) === null));
+      if (llenas.length < 2 || titulos.length < 2 || titulos.length < llenas.length * 0.5) continue;
+      if (primera < 0 && i < 15) primera = i;
+      const p = titulos.filter((v) => typeof v === 'string' && (CLAVES.has(norm(v)) || nivelDeTitulo(v) || aFecha(v))).length;
+      if (p > puntos) { mejor = i; puntos = p; }
+    }
+    return puntos >= 2 ? mejor : primera;
+  }
+
+  // Tabla de lotes dentro de la hoja (títulos "Lote" y "Fecha de inicio"): cada lectura va al último lote que empezó en o antes de su fecha.
+  // Los lotes se numeran por fecha de inicio, porque el código cambia en cada nivel. Cada fila es de un nivel: lo dice el sufijo del código
+  // (L/N/H, L/M/H, I/II/III) o, si no, el orden de las filas (nivel 1, 2, 3, 1, 2, 3…). Así un nivel puede cambiar de lote sin el otro.
+  const SUFIJO_NIVEL = { l: '1', i: '1', n: '2', m: '2', ii: '2', h: '3', iii: '3' };
+  function lotesDeTabla(filas, saltar, nNiveles = 1) {
+    for (let i = 0; i < filas.length; i++) {
+      if (i === saltar) continue;
+      const f = filas[i] || [], t = f.map(norm);
+      const cInicio = t.findIndex((x) => /^fecha (de )?inicio$|^inicio$|^desde$/.test(x)), cLote = t.indexOf('lote');
+      if (cInicio < 0 || cLote < 0) continue;
+      const filasLote = [];
+      for (let j = i + 1; j < Math.min(filas.length, i + 40); j++) {
+        const g = filas[j] || [], d = aFecha(g[cInicio]), codigo = norm(g[cLote]);
+        if (d?.k == null && !codigo) { if (filasLote.length) break; continue; }
+        filasLote.push({ d: d?.k == null ? null : d.k * 32 + (d.dia || 1), sufijo: SUFIJO_NIVEL[(codigo.match(/\d ?(i{1,3}|[lnmh])$/) || [])[1]] });
+      }
+      const conFecha = filasLote.filter((x) => x.d != null);
+      if (!conFecha.length) continue;
+      const orden = (xs) => [...new Set(xs)].sort((a, b) => a - b);
+      const porSufijo = filasLote.every((x) => x.sufijo || x.d == null);
+      const porNivel = {};
+      filasLote.forEach((x, n) => { if (x.d == null) return; const nv = porSufijo ? x.sufijo : nNiveles > 1 ? String((n % nNiveles) + 1) : null; if (nv) (porNivel[nv] ||= []).push(x.d); });
+      for (const nv in porNivel) porNivel[nv] = orden(porNivel[nv]);
+      return { todos: orden(conFecha.map((x) => x.d)), porNivel };
+    }
+    return null;
+  }
+
+  // Informe de control externo: títulos MUESTRA | CICLO | ANALITO y debajo el tipo de desempeño (SDI y % de sesgo con su meta,
+  // concordancia % o resultado contra referencia). Se ancla en los textos, no en celdas fijas; lo que hay a la derecha del informe se ignora.
+  function leerCce(ws) {
+    const filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true }); // con filas vacías: los títulos ocupan 3 filas combinadas
+    let i = -1, a = -1;
+    for (let r = 0; r < Math.min(15, filas.length) && i < 0; r++) {
+      const t = (filas[r] || []).map(norm), j = t.findIndex((x, k) => x === 'muestra' && t[k + 2] === 'analito');
+      if (j >= 0) { i = r; a = j; }
+    }
+    if (i < 0) return null;
+    const sub = (filas[i + 1] || []).map(norm), D = a + 3, E = a + 4, F = a + 5, G = a + 6, H = a + 7;
+    const variante = sub[D] === 'sdi' && /sesgo/.test(sub[E] || '') ? 'cuanti' : /concordancia/.test(sub[F] || '') ? 'concordancia' : sub[D] === 'resultado' && /referencia/.test(sub[F] || '') ? 'referencia' : null;
+    if (!variante) return null;
+    const ver = (v) => { const x = norm(v); return x === 'c' ? 'C' : x === 'nc' ? 'NC' : null; };
+    const txt = (v) => String(v ?? '').trim();
+    const filasCce = [], totales = { n: 0, c: 0, nc: 0, hay: false };
+    let seccion = '', muestra = '', fin = false;
+    for (let r = i + 3; r < filas.length; r++) {
+      const f = filas[r] || [], A = txt(f[a]), C = txt(f[a + 2]), nA = norm(A);
+      if (/^total/.test(nA)) { totales.hay = true; totales.n += aNumero(f[D]) ?? 0; totales.c += aNumero(f[H]) ?? 0; totales.nc += aNumero(f[a + 11]) ?? 0; fin = true; continue; }
+      if (fin || /^(acciones|analisis y medidas|elabor)/.test(nA)) { fin = true; continue; }
+      if (!C) { if (A && A.length <= 60 && !/\n/.test(A) && aNumero(A) == null) seccion = A; continue; } // fila de sección: analizador o "SEDIMENTO"
+      if (A) muestra = A;
+      const fila = { seccion, analito: C, muestra, avisos: [] };
+      if (variante === 'cuanti') {
+        Object.assign(fila, { sdi: aNumero(f[D]), sesgo: aNumero(f[E]), meta: aNumero(f[F]), hojaSdi: ver(f[G]), hojaSesgo: ver(f[H]) });
+        if (fila.sdi == null && fila.sesgo == null) continue;
+        fila.okSdi = fila.sdi == null ? null : Math.abs(fila.sdi) < 2;
+        fila.okSesgo = fila.sesgo == null || fila.meta == null ? null : Math.abs(fila.sesgo) < Math.abs(fila.meta);
+        fila.veredicto = fila.okSdi === false || fila.okSesgo === false ? 'NC' : fila.okSdi && fila.okSesgo ? 'C' : null;
+        fila.hoja = fila.hojaSdi && fila.hojaSesgo ? (fila.hojaSdi === 'C' && fila.hojaSesgo === 'C' ? 'C' : 'NC') : fila.hojaSdi || fila.hojaSesgo;
+        if (fila.hojaSdi && fila.okSdi != null && (fila.hojaSdi === 'C') !== fila.okSdi) fila.avisos.push(`la hoja marca ${fila.hojaSdi} en SDI, pero con SDI ${fmt(fila.sdi)} sería ${fila.okSdi ? 'C' : 'NC'}`);
+        if (fila.hojaSesgo && fila.okSesgo != null && (fila.hojaSesgo === 'C') !== fila.okSesgo) fila.avisos.push(`la hoja marca ${fila.hojaSesgo} en sesgo, pero ${fmt(fila.sesgo)} % con meta de ${fmt(fila.meta)} % sería ${fila.okSesgo ? 'C' : 'NC'}`);
+      } else {
+        Object.assign(fila, { resultado: txt(f[D] instanceof Date ? '' : f[D]), conc: variante === 'concordancia' ? aNumero(f[F]) : null, referencia: variante === 'referencia' ? txt(f[F]) : '', hoja: ver(f[G]) });
+        if (!fila.hoja && !fila.resultado && fila.conc == null) continue;
+        fila.veredicto = fila.hoja; // la hoja no declara un umbral propio: se respeta su C o NC
+        if (variante === 'referencia' && fila.hoja && fila.resultado && fila.referencia && (norm(fila.resultado) === norm(fila.referencia)) !== (fila.hoja === 'C'))
+          fila.avisos.push(fila.hoja === 'C' ? 'el resultado no es igual a la referencia, pero la hoja marca C' : 'el resultado es igual a la referencia, pero la hoja marca NC');
+      }
+      filasCce.push(fila);
+    }
+    return { variante, filas: filasCce, totales };
+  }
+
+  // Hojas que no son un registro de lecturas ni de indicadores: se dice qué son en vez de leerlas mal.
+  function motivoNoSeUsa(filas) {
+    const t = norm(filas.slice(0, 8).flat().filter((v) => typeof v === 'string').join(' '));
+    if (/verificacion de metodo|ep15|estudio de precision/.test(t)) return 'Es una verificación de método (precisión, guía CLSI EP15). Todavía no la analizamos en esta página.';
+    if (/\btable \d|cuantiles/.test(t)) return 'Son tablas estadísticas de referencia: no se analizan.';
+    if (/especificaciones de calidad|variabilidad biologica/.test(t)) return 'Es una tabla de metas de calidad: no trae lecturas. Para el control externo usamos la meta que trae cada hoja.';
+    if (/porcentaje de concordancia/.test(t)) return 'Es el resumen del trimestre, calculado con las otras hojas: usamos las hojas de cada programa.';
+    if (/incertidumbre/.test(t)) return 'Es un cálculo de incertidumbre de medida: no lo analizamos aquí.';
+    if (/indicadores de desempeno|desempeno mensual/.test(t)) return 'Es un consolidado calculado con otras hojas: no lo usamos, para no contar dos veces.';
+    if (/\bpaciente\b/.test(t) && /comparacion|\bref\b|institucion/.test(t)) return 'Compara muestras de pacientes con otro laboratorio. No la leemos, porque tiene datos de pacientes.';
+    if (/media grupo|grupo par/.test(t)) return 'Es un seguimiento del control externo contra el grupo par, sin veredicto en la hoja: no lo analizamos aquí.';
+    return '';
+  }
+
+  // Tabla de fechas y números sin títulos conocidos: un solo analito ("PLAQUETAS", "Columna1", "Columna2") o un analito por columna
+  // ("Fecha", "GLUCOSA", "UREA"). Solo si hay varias lecturas por mes; si no, puede ser un indicador.
+  const NO_ES_LECTURA = /^(media|promedio|x|sd|ds|de|dst|desviacion.*|cv.*|z|z ?score|ide.*|sesgo.*|tea.*|sigma|li|ls|lim.*|[+-]? ?\d ?(ds|de|sd|s)|n|no|num|numero|item|id|hora|corrida|temperatura.*|humedad.*)$/;
+  function deducirTablaSimple(h) {
+    if (h.columnas.some((c) => c.paciente)) return false;
+    const fijos = ['nivel', 'lote', 'valido'];
+    const datos = (c) => h.filas.map((f) => f[c.i]).filter((v) => v != null && v !== '');
+    const casiTodos = (c, f) => { const d = datos(c); return d.length >= 3 && d.filter(f).length >= d.length * 0.8; };
+    const conDatos = h.columnas.filter((c) => datos(c).length && !fijos.includes(c.rol));
+    const cf = conDatos.find((c) => c.rol === 'fecha') || conDatos.find((c) => casiTodos(c, (v) => typeof v !== 'number' && !!aFecha(v)));
+    if (!cf) return false;
+    const numericas = conDatos.filter((c) => c !== cf && !NO_ES_LECTURA.test(norm(c.titulo)) && casiTodos(c, (v) => !(v instanceof Date) && aNumero(v) !== null));
+    const conocida = numericas.find((c) => c.rol === 'valor');
+    const cvs = conocida ? [conocida] : numericas;
+    if (!cvs.length || (cvs.length > 1 && !cvs.every(nombreEnTitulo))) return false;
+    const meses = datos(cf).map(aFecha).filter(Boolean).map((f) => f.k ?? f.m);
+    if (meses.length < 3 * new Set(meses).size) return false;
+    const ca = h.columnas.find((c) => !datos(c).length && nombreEnTitulo(c));
+    h.columnas.forEach((c) => { if (!fijos.includes(c.rol)) c.rol = 'ignorar'; });
+    cf.rol = 'fecha';
+    if (cvs.length > 1) { h.porColumna = true; cvs.forEach((c) => { c.rol = 'lecturas'; }); return true; }
+    cvs[0].rol = 'valor'; if (ca) ca.rol = 'analito';
+    h.analitoHoja = nombreEnTitulo(ca) || nombreEnTitulo(cvs[0]) || h.nombre.trim();
+    return true;
+  }
+  // Tabla girada: los títulos van hacia abajo ("Fecha" y "Valor", o "Fecha" y dos niveles) y cada lectura es una columna.
+  function estaGirada(filas) {
+    const completa = (celdas) => { const t = celdas.filter((v) => typeof v === 'string'); return t.some((v) => ROLES.fecha.claves.includes(norm(v))) && (t.some((v) => ROLES.valor.claves.includes(norm(v))) || new Set(t.map(nivelDeTitulo).filter(Boolean)).size >= 2); };
+    return !filas.slice(0, 200).some((f) => completa(f)) && [0, 1, 2].some((i) => completa(filas.slice(0, 40).map((f) => f[i])));
+  }
+  // Un título que sirve como nombre del analito: ni un dato conocido ("Fecha", "Valor") ni el que pone Excel ("Columna1").
+  const nombreEnTitulo = (c) => (c && !CLAVES.has(norm(c.titulo)) && !/^colum(na|n) ?\w{0,3}$/.test(norm(c.titulo)) ? c.titulo : '');
+
+  function prepararHoja(nombre, ws, idx) {
+    const cce = leerCce(ws);
+    if (cce) return { idx, nombre, columnas: [], filas: [], tipo: 'cce', cce };
+    let filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: false });
+    const girada = estaGirada(filas);
+    if (girada) filas = filas[0].map((_, i) => filas.map((f) => f[i] ?? null)).filter((f) => f.some((v) => v != null && v !== ''));
+    const it = filaTitulos(filas), motivo = motivoNoSeUsa(filas);
+    const sinMes = filas.slice(0, 15).some((f) => f.filter((v, i) => i && aNumero(v) !== null && aNumero(v) === aNumero(f[i - 1]) + 1).length >= 20)
+      ? 'Los días vienen como 1, 2, 3… en los títulos, sin mes ni año: no sabemos a qué mes van. Escribe la fecha completa en cada título (por ejemplo, 03/11/2026).' : '';
+    if (it < 0) return { idx, nombre, columnas: [], filas: [], tipo: 'nada', motivo: motivo || sinMes || 'Esta hoja está vacía o no tiene una fila de títulos con datos debajo.' };
+    const cab = filas[it], datos = filas.slice(it + 1);
+    const c0 = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']).s.c : 0; // sheet_to_json empieza en la primera columna usada, no siempre la A
+    const ncols = Math.max(cab.length, ...datos.slice(0, 200).map((f) => f.length));
+    const columnas = [];
+    for (let i = 0; i < ncols; i++) {
+      const crudo = cab[i];
+      if ((crudo == null || crudo === '') && datos.every((f) => f[i] == null || f[i] === '')) continue;
+      const fechaTitulo = typeof crudo === 'number' ? null : aFecha(crudo);
+      const letra = girada ? String(i + 1) : XLSX.utils.encode_col(c0 + i);
+      const titulo = crudo instanceof Date ? mesCorto(fechaTitulo.k) : String(crudo ?? '').trim().replace(/\s+/g, ' ') || `Columna ${letra}`;
+      const n = norm(titulo);
+      const col = { i, letra, titulo, rol: 'ignorar', paciente: '', mes: null, nivel: null };
+      const exacto = Object.keys(ROLES).find((r) => ROLES[r].claves.includes(n));
+      if (nivelDeTitulo(titulo)) col.nivel = nivelDeTitulo(titulo);
+      else if (exacto) col.rol = exacto;
+      else if (PACIENTE.test(n)) col.paciente = 'por el título';
+      else if (fechaTitulo) col.mes = fechaTitulo;
+      else {
+        const parcial = Object.keys(ROLES).find((r) => ROLES[r].claves.some((c) => n.startsWith(c + ' ')));
+        if (parcial) col.rol = parcial; else col.paciente = pareceDePaciente(datos.map((f) => f[i]));
+      }
+      columnas.push(col);
+    }
+    // Un dato por columna: si dos columnas parecen el mismo dato, se queda la primera.
+    const vistos = new Set();
+    for (const c of columnas) { if (c.rol === 'ignorar') continue; if (vistos.has(c.rol)) c.rol = 'ignorar'; else vistos.add(c.rol); }
+    const h = { idx, nombre, columnas, filas: datos, girada, ancho: columnas.filter((c) => c.mes).length >= 3, niveles: columnas.filter((c) => c.nivel).length >= 2 };
+    if (!h.ancho) columnas.forEach((c) => { c.mes = null; });
+    if (!h.niveles) columnas.forEach((c) => { if (c.nivel) { c.nivel = null; c.rol = 'nivel'; } });
+    // Varias tablas lado a lado con los mismos niveles ("Control 1", "Control 2", "Control 1"…): es un resumen de otras hojas, no una planilla.
+    const nivelesCol = columnas.filter((c) => c.nivel).map((c) => c.nivel);
+    if (h.niveles && new Set(nivelesCol).size < nivelesCol.length) { h.repetida = true; h.niveles = false; columnas.forEach((c) => { c.nivel = null; }); }
+    if (h.niveles) { h.analitoHoja = nombre.trim(); h.lotes = lotesDeTabla(filas, it, nivelesCol.length); }
+    // Con varias fechas de un mismo mes en los títulos no son indicadores por mes: son lecturas de control, un día por columna.
+    const dias = columnas.filter((c) => c.mes?.dia), mesesDias = new Set(dias.map((c) => c.mes.k ?? c.mes.m));
+    if (h.ancho && dias.length && dias.length >= 3 * mesesDias.size) {
+      h.diario = true;
+      if (!columnas.some((c) => c.rol === 'analito' && !c.paciente)) {
+        const nombres = columnas.find((c) => !c.mes && !c.paciente && !['nivel', 'lote'].includes(c.rol) && datos.some((f) => typeof f[c.i] === 'string'));
+        if (nombres) nombres.rol = 'analito';
+      }
+    } else if (h.ancho && !columnas.some((c) => c.rol === 'indicador')) {
+      const primera = columnas.find((c) => !c.mes && !c.paciente && c.rol === 'ignorar');
+      if (primera) primera.rol = 'indicador';
+    }
+    const r = new Set(columnas.filter((c) => !c.paciente).map((c) => c.rol));
+    h.tipo = h.repetida ? 'nada' : h.diario ? 'control' : h.niveles && r.has('fecha') ? 'control' : h.ancho || r.has('indicador') || (r.has('numerador') && r.has('denominador')) ? 'indicadores' : r.has('analito') && r.has('valor') ? 'control' : 'nada';
+    if (h.tipo === 'nada' && !h.repetida && !motivo && deducirTablaSimple(h)) h.tipo = 'control';
+    if (h.tipo === 'nada' && !motivo && sinMes) h.motivo = sinMes;
+    if (motivo && h.tipo !== 'control') { h.tipo = 'nada'; h.motivo = motivo; }
+    return h;
+  }
+
+  const col = (h, rol) => { const c = h.columnas.find((x) => x.rol === rol && !x.paciente && !x.mes && !x.nivel); return c ? c.i : null; };
+  function faltan(h) {
+    if (h.tipo === 'control' && h.niveles) return col(h, 'fecha') == null ? ['fecha'] : [];
+    if (h.tipo === 'control' && h.diario) return col(h, 'analito') == null ? ['analito'] : [];
+    if (h.tipo === 'control' && h.porColumna) return ['fecha', 'lecturas'].filter((r) => col(h, r) == null);
+    if (h.tipo === 'control') return ['analito', 'fecha', 'valor'].filter((r) => col(h, r) == null && !(r === 'analito' && h.analitoHoja));
+    if (h.tipo !== 'indicadores') return [];
+    if (h.ancho) return col(h, 'indicador') == null ? ['indicador'] : [];
+    const f = ['indicador', 'fecha'].filter((r) => col(h, r) == null);
+    if (col(h, 'valor') == null && (col(h, 'numerador') == null || col(h, 'denominador') == null)) f.push('valor');
+    return f;
+  }
+
+  function extraer(h) {
+    const regs = []; let descartadas = 0, anoSupuesto = false;
+    const texto = (v) => (v == null || v instanceof Date ? '' : String(v).trim());
+    const fecha = (v) => { const f = aFecha(v); if (!f) return null; if (f.k == null) { anoSupuesto = true; return { k: ANO * 12 + f.m, dia: f.dia ?? null }; } return f; };
+    let invalidas = 0, heredadas = 0, unAnalito = '';
+    const invalida = (cv, f) => cv != null && /^(n|no)$/.test(norm(f[cv]));
+    if (h.tipo === 'control' && h.niveles) {
+      const [ca, cl, cf, cva] = USO.niveles.map((r) => col(h, r));
+      const cols = h.columnas.filter((x) => x.nivel);
+      let ultima = null; // la planilla es un registro en orden: una corrida sin fecha es del mismo mes que la anterior
+      for (const f of h.filas) {
+        let fe = fecha(f[cf]);
+        const vals = cols.map((c) => aNumero(f[c.i]));
+        if (vals.every((v) => v == null)) continue; // filas sin lecturas: totales, notas o días sin corrida
+        if (!fe && f[cf] == null && ultima) { fe = { k: ultima.k, dia: null }; heredadas++; }
+        if (!fe) { descartadas++; continue; }
+        const ref = fe.dia ? fe : ultima;
+        if (fe.dia) ultima = fe;
+        if (invalida(cva, f)) { invalidas++; continue; }
+        const analito = (ca == null ? '' : texto(f[ca])) || h.analitoHoja;
+        const loteFila = cl == null ? '' : texto(f[cl]);
+        cols.forEach((c, j) => {
+          if (vals[j] == null) return;
+          let lote = loteFila;
+          const inicios = h.lotes && (h.lotes.porNivel[c.nivel] || h.lotes.todos);
+          if (!lote && inicios && ref?.dia) { const d = ref.k * 32 + ref.dia; lote = String(Math.max(1, inicios.filter((x) => x <= d).length)); } // antes del primer lote: lote 1
+          regs.push({ analito, nivel: c.nivel, lote, mes: fe.k, dia: fe.dia, valor: vals[j] });
+        });
+      }
+    } else if (h.tipo === 'control' && (h.diario || h.porColumna)) {
+      const [ca, cn, cl, cf, cva] = ['analito', 'nivel', 'lote', 'fecha', 'valido'].map((r) => col(h, r));
+      const cols = h.columnas.filter((c) => (h.diario ? c.mes?.dia : c.rol === 'lecturas'));
+      for (const f of h.filas) {
+        const vals = cols.map((c) => aNumero(f[c.i]));
+        if (vals.every((v) => v == null)) continue;
+        const nombre = h.diario ? texto(f[ca]) : '', fe = h.diario ? null : fecha(f[cf]);
+        if (h.diario && NO_ES_LECTURA.test(norm(nombre))) continue; // filas de media, DE, límites…
+        if (h.diario ? !nombre : !fe) { descartadas++; continue; }
+        if (!h.diario && invalida(cva, f)) { invalidas++; continue; }
+        cols.forEach((c, j) => {
+          if (vals[j] == null) return;
+          const d = h.diario ? c.mes : fe;
+          if (d.k == null) anoSupuesto = true;
+          regs.push({ analito: h.diario ? nombre : c.titulo, nivel: cn == null ? '' : texto(f[cn]), lote: cl == null ? '' : texto(f[cl]), mes: d.k ?? ANO * 12 + d.m, dia: d.dia, valor: vals[j] });
+        });
+      }
+    } else if (h.tipo === 'control') {
+      const [ca, cn, cl, cf, cv, cva] = USO.control.map((r) => col(h, r));
+      // El analito escrito una sola vez (en el título o en una celda) vale para todas las filas, si en la columna no hay otro.
+      const nombres = ca == null ? [] : [...new Set(h.filas.map((f) => texto(f[ca])).filter(Boolean))];
+      const deTodas = nombres.length > 1 ? '' : h.analitoHoja || nombres[0] || nombreEnTitulo(h.columnas.find((c) => c.i === ca)) || h.nombre.trim();
+      for (const f of h.filas) {
+        const escrito = ca == null ? '' : texto(f[ca]), fe = fecha(f[cf]), valor = aNumero(f[cv]);
+        if (!escrito && !fe && valor == null) continue;
+        const analito = escrito || deTodas;
+        if (!analito || !fe || valor == null) { descartadas++; continue; }
+        if (invalida(cva, f)) { invalidas++; continue; }
+        if (!escrito) unAnalito = analito;
+        regs.push({ analito, nivel: cn == null ? '' : texto(f[cn]), lote: cl == null ? '' : texto(f[cl]), mes: fe.k, dia: fe.dia, valor });
+      }
+    } else if (h.tipo === 'indicadores' && h.ancho) {
+      const ci = col(h, 'indicador'), cm = col(h, 'meta');
+      for (const f of h.filas) {
+        const indicador = texto(f[ci]);
+        if (!indicador) continue;
+        const meta = cm == null ? null : aNumero(f[cm]);
+        for (const c of h.columnas.filter((x) => x.mes)) {
+          const v = aNumero(f[c.i]);
+          if (v == null) continue;
+          if (c.mes.k == null) anoSupuesto = true;
+          regs.push({ indicador, mes: c.mes.k ?? ANO * 12 + c.mes.m, valor: v, num: null, den: null, meta });
+        }
+      }
+    } else if (h.tipo === 'indicadores') {
+      const [ci, cf, cv, cnu, cde, cm] = USO.indicadores.map((r) => col(h, r));
+      for (const f of h.filas) {
+        const indicador = texto(f[ci]), fe = cf == null ? null : fecha(f[cf]);
+        const v = cv == null ? null : aNumero(f[cv]), num = cnu == null ? null : aNumero(f[cnu]), den = cde == null ? null : aNumero(f[cde]);
+        if (!indicador && !fe && v == null && num == null) continue;
+        if (!indicador || !fe || (v == null && !(num != null && den))) { descartadas++; continue; }
+        regs.push({ indicador, mes: fe.k, valor: v, num, den, meta: cm == null ? null : aNumero(f[cm]) });
+      }
+    }
+    return { regs, descartadas, anoSupuesto, invalidas, heredadas, unAnalito };
+  }
+
+  // ---------- Análisis ----------
+  const nombreGrupo = (r) => [r.analito, r.nivel ? (/^\d+$/.test(r.nivel) ? `nivel ${r.nivel}` : r.nivel) : '', r.lote ? `lote ${r.lote}` : ''].filter(Boolean).join(' · ');
+
+  // Reglas de Westgard sobre la serie del lote en orden de fecha, con la media y la DE de los meses anteriores.
+  // Devuelve la primera vez que se rompe cada regla con su última lectura en el mes analizado (desde = índice de la primera lectura del mes).
+  // shortcut: reglas dentro de un mismo nivel (no entre niveles de una corrida); sumar las reglas entre niveles cuando haya corridas con hora.
+  function westgard(xs, m, s, desde) {
+    if (!s) return [];
+    const z = xs.map((x) => (x - m) / s), salida = [], vistas = new Set();
+    const lado = (v) => (v > 0 ? 'por encima' : 'por debajo');
+    const igual = (a, b, lim) => z.slice(a, b + 1).every((v) => v > lim) || z.slice(a, b + 1).every((v) => v < -lim);
+    for (let i = Math.max(1, desde); i < z.length; i++) {
+      const prueba = [
+        ['R-4s', 2, Math.abs(z[i] - z[i - 1]) > 4 && Math.abs(z[i]) > 2 && Math.abs(z[i - 1]) > 2 && z[i] * z[i - 1] < 0, 'dos lecturas seguidas separadas por más de 4 DE', 'aleatorio'],
+        ['2-2s', 2, igual(i - 1, i, 2), `2 lecturas seguidas a más de 2 DE ${lado(z[i])} de la media`, 'sistemático'],
+        ['4-1s', 4, i >= 3 && igual(i - 3, i, 1), `4 lecturas seguidas a más de 1 DE ${lado(z[i])} de la media`, 'sistemático'],
+        ['10x', 10, i >= 9 && igual(i - 9, i, 0), `10 lecturas seguidas ${lado(z[i])} de la media`, 'sistemático'],
+      ];
+      for (const [regla, k, rota, texto, error] of prueba) if (rota && !vistas.has(regla)) { vistas.add(regla); salida.push({ regla, desde: i - k + 1, hasta: i, texto, error }); }
+    }
+    return salida;
+  }
+
+  function analizarControl(regs) {
+    const mesActual = mayor(regs.map((r) => r.mes));
+    const salida = [];
+    for (const [, lect] of agrupar(regs, (r) => `${r.analito}\u0000${r.nivel}\u0000${r.lote}`)) {
+      const act = lect.filter((r) => r.mes === mesActual);
+      if (!act.length) continue;
+      const prev = lect.filter((r) => r.mes < mesActual).map((r) => r.valor);
+      // Línea base: los meses anteriores (con 10 lecturas o más), quitando una vez lo que pasa de 3 DE. Así se calculan la regla 1-3s y la meta de CV.
+      let base = null;
+      if (prev.length >= 10) {
+        const m0 = media(prev), s0 = de(prev);
+        const limpio = s0 ? prev.filter((x) => Math.abs(x - m0) <= 3 * s0) : prev;
+        base = { media: media(limpio), de: de(limpio), cv: cvDe(limpio), n: limpio.length };
+      }
+      const xs = act.map((r) => r.valor), marcas = new Map();
+      const marcar = (i, regla) => marcas.set(i, [...(marcas.get(i) || []), regla]);
+      if (base && base.de) xs.forEach((x, i) => { if (Math.abs(x - base.media) > 3 * base.de) marcar(i, 'Fuera de ±3 DE de tus meses anteriores (1-3s)'); });
+      grubbs(xs).forEach((i) => marcar(i, 'Prueba de Grubbs'));
+      // Westgard sobre la serie completa del lote (para 10x hacen falta lecturas del mes anterior).
+      const orden = [...lect].sort((a, b) => a.mes - b.mes || (a.dia ?? 0) - (b.dia ?? 0));
+      const iMes = orden.findIndex((r) => r.mes === mesActual);
+      const reglas = base ? westgard(orden.map((r) => r.valor), base.media, base.de, iMes).map((w) => ({ ...w, desde: orden[w.desde], hasta: orden[w.hasta] })) : [];
+      const cv = cvDe(xs);
+      const restantes = xs.filter((_, i) => !marcas.has(i));
+      const cvSin = marcas.size && restantes.length >= 2 ? cvDe(restantes) : null;
+      const serie = [...agrupar(lect.filter((r) => r.mes > mesActual - 12), (r) => r.mes)]
+        .map(([k, rs]) => ({ k, v: rs.length >= 3 ? cvDe(rs.map((r) => r.valor)) : null })).filter((p) => p.v != null).sort((a, b) => a.k - b.k);
+      const meta = base?.cv ?? null;
+      // Rojo solo si el CV del mes es significativamente mayor que la meta (prueba F de una cola, alfa 0,05); si la supera por poco, ámbar.
+      const pF = cv != null && meta && cv > meta ? 1 - fCdf((cv / meta) ** 2, xs.length - 1, base.n - 1) : 1;
+      const estado = reglas.length ? 'rojo' : cv == null || meta == null ? 'gris' : pF < 0.05 ? 'rojo' : cv > meta || marcas.size ? 'ambar' : 'verde';
+      const variosLotes = new Set(regs.filter((r) => r.analito === act[0].analito && r.nivel === act[0].nivel).map((r) => r.lote)).size > 1;
+      salida.push({
+        tipo: 'cci', nombre: nombreGrupo(variosLotes ? act[0] : { ...act[0], lote: '' }), mesActual, n: xs.length, cv, cvSin, meta, estado, serie,
+        aberrantes: [...marcas].map(([i, rs]) => ({ ...act[i], reglas: rs })), reglas,
+        motivoGris: cv == null ? 'pocas lecturas en el mes' : 'sin meses anteriores para calcular la meta',
+      });
+    }
+    return salida;
+  }
+
+  // Una hoja de control externo: conformes con el criterio de la hoja, y si los totales escritos en la hoja cuadran con sus filas.
+  function analizarCce(h) {
+    const { filas, totales } = h.cce, hoja = h.nombre.trim();
+    const juzgadas = filas.filter((f) => f.veredicto), conformes = juzgadas.filter((f) => f.veredicto === 'C').length, nc = juzgadas.length - conformes;
+    const avisosHoja = [], variasSecciones = new Set(filas.map((f) => f.seccion)).size > 1;
+    filas.forEach((f) => { f.nombre = variasSecciones && f.seccion ? `${f.analito} · ${f.seccion}` : f.analito; }); // dos equipos en la misma hoja
+    if (totales.hay && totales.n && totales.n !== filas.length) avisosHoja.push(`el total de la hoja dice ${fmt(totales.n, 0)} pruebas evaluadas y hay ${filas.length} filas`);
+    if (totales.hay && totales.n && (totales.c !== conformes || totales.nc !== nc)) avisosHoja.push(`la hoja suma ${fmt(totales.c, 0)} conformes y ${fmt(totales.nc, 0)} no conformes; con el criterio de la hoja son ${conformes} y ${nc}`);
+    const estado = !juzgadas.length ? 'gris' : nc ? 'rojo' : avisosHoja.length || filas.some((f) => f.avisos.length) ? 'ambar' : 'verde';
+    return { tipo: 'cce', hoja, nombre: `Control externo «${hoja}»`, n: juzgadas.length, conformes, filas, avisosHoja, estado, serie: [], reglas: [], aberrantes: [], motivoGris: 'la hoja no trae C o NC en sus filas' };
+  }
+
+  function sentidoPorNombre(nombre) {
+    const n = norm(nombre);
+    if (/a tiempo|oportun|satisfac|cumpl|cobertura|adherenc|calibrac|aceptab/.test(n)) return 'sube';
+    if (/rechaz|error|corregid|no conform|perdid|repetic|reclam|queja|demora|incident|hemoli|lipemi|icteri|contamin|devoluc|retras|tiempo|accident|vencid|fuera de/.test(n)) return 'baja';
+    return null;
+  }
+
+  function analizarIndicadores(regs, sentidos) {
+    const mesActual = mayor(regs.map((r) => r.mes));
+    const salida = [];
+    for (const [nombre, rs] of agrupar(regs, (r) => r.indicador)) {
+      const pct = rs.some((r) => r.num != null && r.den);
+      const serieTotal = [...agrupar(rs, (r) => r.mes)].map(([k, xs]) => {
+        const nd = xs.filter((x) => x.num != null && x.den);
+        const vs = xs.map((x) => x.valor).filter((x) => x != null);
+        const v = nd.length ? (100 * nd.reduce((s, x) => s + x.num, 0)) / nd.reduce((s, x) => s + x.den, 0) : vs.length ? media(vs) : null;
+        return { k, v };
+      }).filter((p) => p.v != null && isFinite(p.v)).sort((a, b) => a.k - b.k);
+      const actual = serieTotal.find((p) => p.k === mesActual)?.v ?? null;
+      const prev = serieTotal.filter((p) => p.k < mesActual && p.k >= mesActual - 12);
+      const meta = [...rs].reverse().find((r) => r.meta != null)?.meta ?? null;
+      const dir = sentidos[nombre] || sentidoPorNombre(nombre);
+      const prom = prev.length ? media(prev.map((p) => p.v)) : null;
+      const it = { tipo: 'ind', nombre, mesActual, unidad: pct || /%|porcentaje/.test(nombre.toLowerCase()) ? '%' : '', meta, dir, actual, prom, anterior: prev.length ? prev[prev.length - 1].v : null, serie: serieTotal.filter((p) => p.k > mesActual - 12) };
+      const peor = (a, b) => (dir === 'sube' ? a < b : a > b); // a es peor que b
+      if (actual == null) { it.estado = 'gris'; it.motivoGris = 'sin dato este mes'; }
+      else if (!dir) { it.estado = 'gris'; it.motivoGris = 'falta saber si es mejor que suba o que baje'; }
+      // Con meta: ámbar si la falla por menos de una DE de sus meses anteriores (sin historia: 5 % de la meta); si no, rojo.
+      else if (meta != null) it.estado = !peor(actual, meta) ? 'verde' : Math.abs(actual - meta) <= (prev.length >= 3 ? de(prev.map((p) => p.v)) : Math.abs(meta) * 0.05) ? 'ambar' : 'rojo';
+      else if (prev.length >= 3) {
+        const s = de(prev.map((p) => p.v));
+        const z = s ? ((actual - prom) / s) * (dir === 'sube' ? -1 : 1) : peor(actual, prom) ? 1.5 : 0;
+        it.estado = z > 2 ? 'rojo' : z > 1 ? 'ambar' : 'verde';
+      } else { it.estado = 'gris'; it.motivoGris = 'sin meta ni meses anteriores para comparar'; }
+      // Racha: meses seguidos empeorando hasta el mes analizado.
+      let racha = 0;
+      if (dir && actual != null) for (let i = serieTotal.length - 1; i > 0 && serieTotal[i].k <= mesActual && peor(serieTotal[i].v, serieTotal[i - 1].v); i--) racha++;
+      it.racha = racha;
+      salida.push(it);
+    }
+    return salida;
+  }
+
+  // ---------- Paso 3: leer y revisar ----------
+  let hojas = [];
+  const sentidos = {};
+  const TIPOS = { control: 'Lecturas de control', indicadores: 'Indicadores', cce: 'Control externo', nada: 'No usar esta hoja' };
+
+  async function leerLibro(f) {
+    const datos = await f.arrayBuffer();
+    if (/\.csv$/i.test(f.name)) {
+      let texto;
+      try { texto = new TextDecoder('utf-8', { fatal: true }).decode(datos); } catch { texto = new TextDecoder('windows-1252').decode(datos); } // CSV guardado desde Excel en Windows
+      texto = texto.replace(/^\uFEFF/, '');
+      const primera = texto.split(/\r?\n/, 1)[0];
+      const FS = [';', '\t', ','].map((s) => [s, primera.split(s).length]).sort((a, b) => b[1] - a[1])[0][0];
+      return XLSX.read(texto, { type: 'string', raw: true, FS }); // raw: las fechas y números los interpreta este archivo, no SheetJS (evita leer 03/11 como 11 de marzo)
+    }
+    return XLSX.read(datos, { type: 'array', cellDates: true });
+  }
+
+  function errorLectura(msg) {
+    $('hojas').replaceChildren(el('ul', { class: 'hallazgos' }, el('li', {}, el('span', { class: 'marca', style: 'background:var(--bad)', 'aria-hidden': 'true' }), el('span', { text: msg }))));
+    $('ver').hidden = true;
+  }
+
+  boton.addEventListener('click', async () => {
+    ir(3);
+    $('leyendo').hidden = false; $('revision').hidden = true; $('e-revision').textContent = ''; $('ver').hidden = false;
+    await new Promise((r) => setTimeout(r, 30)); // deja ver el aviso de "Leyendo" antes de procesar
+    try {
+      if (!window.XLSX) errorLectura('No pudimos cargar el lector de Excel. Revisa tu conexión a internet y vuelve a intentarlo.');
+      else {
+        const wb = await leerLibro(input.files[0]);
+        hojas = wb.SheetNames.map((n, i) => prepararHoja(n, wb.Sheets[n], i)).filter(Boolean);
+        if (!hojas.length) errorLectura('No encontramos una fila de títulos con datos debajo. Revisa que sea el archivo correcto o prueba con el ejemplo.');
+        else pintarRevision();
+      }
+    } catch (e) {
+      console.error(e);
+      errorLectura('No pudimos leer este archivo. Si tiene contraseña, quítala y vuelve a subirlo. Si sigue fallando, prueba con el ejemplo.');
+    }
+    $('leyendo').hidden = true; $('revision').hidden = false;
+  });
+
+  function pintarRevision() {
+    const cont = $('hojas');
+    cont.replaceChildren();
+    for (const h of hojas) {
+      const id = `tipo-${h.idx}`;
+      const sel = el('select', { id });
+      for (const [v, t] of Object.entries(TIPOS)) if (v !== 'cce' || h.cce) sel.append(el('option', { value: v, text: h.ancho && v === 'indicadores' ? 'Indicadores (meses en columnas)' : t }));
+      sel.value = h.tipo;
+      sel.addEventListener('change', () => { h.tipo = sel.value; pintarHoja(h); });
+      h.cuerpo = el('div');
+      cont.append(el('section', { class: 'hoja', 'aria-label': `Hoja ${h.nombre}` },
+        el('div', { class: 'hoja-cab' }, el('h3', { text: `Hoja «${h.nombre}»` }), el('div', { class: 'tipo' }, el('label', { for: id }, 'La leímos como'), sel)),
+        h.cuerpo));
+      pintarHoja(h);
+    }
+  }
+
+  function pintarHoja(h) {
+    const foco = document.activeElement && h.cuerpo.contains(document.activeElement) ? document.activeElement.id : null;
+    const c = h.cuerpo;
+    c.replaceChildren();
+    h.extra = null;
+    const lista = el('ul', { class: 'hallazgos' });
+    const punto = (color, ...partes) => lista.append(el('li', {}, el('span', { class: 'marca', style: `background:${color}`, 'aria-hidden': 'true' }), el('span', {}, ...partes)));
+    for (const x of h.columnas.filter((x) => x.paciente && !(h.motivo && h.tipo === 'nada'))) punto('var(--bad)', `La ${h.girada ? 'fila' : 'columna'} ${x.letra}`, x.titulo === `Columna ${x.letra}` ? '' : ' ', x.titulo === `Columna ${x.letra}` ? '' : fuerte(`"${x.titulo}"`), ` ${x.paciente === 'por el título' ? 'parece tener datos de pacientes' : x.paciente}. No la leemos ni la guardamos.`);
+    const falta = faltan(h);
+    if (h.repetida) punto('#5f5f6b', 'Esta hoja tiene varias tablas lado a lado con los mismos niveles: parece un resumen de otras hojas. No la usamos, para no contar dos veces las lecturas.');
+    else if (h.tipo === 'nada') punto('#5f5f6b', h.motivo || 'Esta hoja no se usa en el análisis.');
+    else if (h.tipo === 'cce') {
+      const { variante, filas, totales } = h.cce;
+      h.extra = { regs: filas };
+      const que = { cuanti: 'SDI y % de sesgo contra la meta de la hoja', concordancia: 'porcentaje de concordancia', referencia: 'resultado contra el valor de referencia' }[variante];
+      if (!filas.length) punto('var(--bad)', 'Es un informe de control externo, pero no encontramos filas con resultados.');
+      else {
+        const secciones = [...new Set(filas.map((f) => f.seccion).filter(Boolean))];
+        punto('var(--ok)', 'Es un informe de control externo: ', fuerte(`${filas.length} resultado${filas.length === 1 ? '' : 's'} evaluado${filas.length === 1 ? '' : 's'}`), ` por ${que}${secciones.length > 1 ? ` (${secciones.length} secciones: ${secciones.join(', ')})` : ''}.`);
+        if (variante !== 'cuanti') punto('var(--warn)', 'La hoja no dice qué concordancia o diferencia acepta: usamos el C o NC que trae cada fila.');
+        if (variante === 'cuanti' && filas.some((f) => f.meta == null)) punto('var(--warn)', 'Algunas filas no traen meta de sesgo: solo se juzgan por el SDI.');
+      }
+    }
+    else if (falta.length) punto('var(--bad)', `Falta decir qué columna tiene: ${falta.map((r) => ROLES[r].nombre.toLowerCase()).join(', ')}. Elígela abajo, en "Ver y corregir columnas".`);
+    else {
+      h.extra = extraer(h);
+      const { regs, descartadas, anoSupuesto, invalidas, heredadas, unAnalito } = h.extra;
+      if (!regs.length) punto('var(--bad)', 'No encontramos filas con datos completos en esta hoja. Revisa qué dato tiene cada columna.');
+      else {
+        const ks = regs.map((r) => r.mes), nMeses = new Set(ks).size, desde = mesCorto(menor(ks)), hasta = mesCorto(mayor(ks));
+        if (h.tipo === 'control') {
+          const an = new Set(regs.map((r) => r.analito)).size, gr = new Set(regs.map(nombreGrupo)).size;
+          punto('var(--ok)', 'Encontramos ', fuerte(`${fmt(regs.length, 0)} lecturas de control`), ` de ${an} analito${an === 1 ? '' : 's'} (${gr} combinaci${gr === 1 ? 'ón' : 'ones'} de analito y nivel), de ${desde} a ${hasta}.`);
+          if (h.niveles) punto('var(--ok)', `Cada nivel viene en su propia columna (${h.columnas.filter((x) => x.nivel).map((x) => `${x.letra}: ${x.titulo}`).join(', ')}).`);
+          if (h.girada) punto('var(--ok)', 'La tabla está girada: los títulos van hacia abajo y cada lectura es una columna. La leímos en ese sentido.');
+          if (h.diario) punto('var(--ok)', 'Las fechas van hacia la derecha: leímos una lectura por cada fecha.');
+          if (h.porColumna) punto('var(--ok)', 'Cada analito viene en su propia columna: ', fuerte(h.columnas.filter((x) => x.rol === 'lecturas').map((x) => x.titulo).join(', ')), '. Si alguna no es un analito, quítala abajo.');
+          if (unAnalito) punto('var(--warn)', 'El analito no está escrito en cada fila: usamos ', fuerte(`"${unAnalito}"`), ' para todas. Puedes cambiar el nombre abajo.');
+          if (h.niveles && col(h, 'analito') == null) punto('var(--warn)', 'No hay columna de analito: usamos el nombre de la hoja. Puedes cambiarlo abajo.');
+          if (col(h, 'lote') == null && h.niveles && h.lotes) {
+            const ult = h.lotes.todos[h.lotes.todos.length - 1], n = Math.max(...Object.values(h.lotes.porNivel).map((x) => x.length), 1);
+            punto('var(--ok)', `Tomamos los lotes de la tabla de lotes de la hoja: hasta ${n} lote${n === 1 ? '' : 's'} por nivel, el último desde el ${ult % 32} ${mesCorto(Math.floor(ult / 32))}. Cada lote se analiza por separado.`);
+          } else if (col(h, 'lote') == null) punto('var(--warn)', 'No hay columna de lote: suponemos que el lote de control no cambió.');
+          if (invalidas) punto('var(--warn)', `${fmt(invalidas, 0)} corrida${invalidas === 1 ? '' : 's'} marcada${invalidas === 1 ? '' : 's'} como no válida${invalidas === 1 ? '' : 's'} (N): no se usa${invalidas === 1 ? '' : 'n'}.`);
+        } else {
+          const ni = new Set(regs.map((r) => r.indicador)).size;
+          punto('var(--ok)', 'Encontramos ', fuerte(`${ni} indicador${ni === 1 ? '' : 'es'} de ${nMeses} mes${nMeses === 1 ? '' : 'es'}`), `, de ${desde} a ${hasta}.`);
+        }
+        if (nMeses === 1) punto('var(--warn)', 'Solo hay un mes: no hay meses anteriores para comparar ni para calcular tu meta.');
+        if (descartadas) punto('var(--warn)', `${fmt(descartadas, 0)} fila${descartadas === 1 ? '' : 's'} no se ${descartadas === 1 ? 'pudo' : 'pudieron'} leer (falta la fecha, el nombre o el valor, o hay texto donde va un número). No se usa${descartadas === 1 ? '' : 'n'}.`);
+        if (anoSupuesto) punto('var(--warn)', `Algunas fechas no traen el año (o traen 1900): supusimos que son de ${ANO}.`);
+        if (heredadas) punto('var(--warn)', `${fmt(heredadas, 0)} corrida${heredadas === 1 ? '' : 's'} sin fecha: la${heredadas === 1 ? '' : 's'} pusimos en el mes de la fila anterior.`);
+      }
+    }
+    c.append(lista);
+
+    // Analito tomado del nombre de la hoja o de un título (un solo analito por hoja): se puede corregir.
+    if (h.tipo === 'control' && (h.extra?.unAnalito || (h.niveles && col(h, 'analito') == null)) && h.extra?.regs.length) {
+      h.analitoHoja ||= h.extra.unAnalito;
+      const id = `analito-${h.idx}`;
+      const inp = el('input', { id, type: 'text', value: h.analitoHoja, autocomplete: 'off' });
+      inp.addEventListener('input', () => { h.analitoHoja = inp.value.trim() || h.nombre.trim(); h.extra.regs.forEach((r) => { r.analito = h.analitoHoja; }); });
+      c.append(el('div', { class: 'sentidos' }, el('div', { class: 'campo' }, el('label', { for: id, text: 'Nombre del analito' }), inp)));
+    }
+
+    // Indicadores cuyo sentido no se deduce del nombre: se pregunta, para no pintar el semáforo al revés.
+    if (h.tipo === 'indicadores' && h.extra?.regs.length) {
+      const sinSentido = [...new Set(h.extra.regs.map((r) => r.indicador))].filter((n) => !sentidoPorNombre(n));
+      if (sinSentido.length) {
+        const caja = el('div', { class: 'sentidos' }, el('p', { text: 'No sabemos si estos indicadores mejoran cuando suben o cuando bajan. Elígelo para darles color en el semáforo:' }));
+        sinSentido.forEach((nom, j) => {
+          const id = `sentido-${h.idx}-${j}`;
+          const s = el('select', { id });
+          [['', 'Sin elegir: se muestra sin color'], ['sube', 'Es mejor si sube'], ['baja', 'Es mejor si baja']].forEach(([v, t]) => s.append(el('option', { value: v, text: t })));
+          s.value = sentidos[nom] || '';
+          s.addEventListener('change', () => { if (s.value) sentidos[nom] = s.value; else delete sentidos[nom]; });
+          caja.append(el('div', { class: 'campo' }, el('label', { for: id, text: nom }), s));
+        });
+        c.append(caja);
+      }
+    }
+
+    if (h.tipo !== 'nada' && h.tipo !== 'cce') {
+      const det = el('details', { class: 'columnas' });
+      det.open = h.abierto ?? falta.length > 0;
+      det.addEventListener('toggle', () => { h.abierto = det.open; });
+      det.append(el('summary', { text: 'Ver y corregir columnas' }));
+      const roles = h.tipo === 'control' ? (h.niveles ? USO.niveles : h.diario ? ['analito', 'nivel', 'lote'] : h.porColumna ? USO.porColumna : USO.control) : h.ancho ? USO.ancho : USO.indicadores;
+      const tb = el('tbody');
+      h.columnas.forEach((x, j) => {
+        if (h.tipo === 'control' && h.diario && x.mes) return; // las fechas ya se cuentan arriba
+        let celda;
+        if (x.paciente) celda = el('span', { class: 'no-se-lee', text: 'Datos de pacientes: no se lee' });
+        else if (h.niveles && x.nivel) celda = el('span', { text: `Lecturas del nivel ${x.nivel}` });
+        else if (h.ancho && x.mes) celda = el('span', { text: `Mes: ${x.mes.k != null ? mesCorto(x.mes.k) : MES[x.mes.m]}` });
+        else {
+          const id = `rol-${h.idx}-${j}`;
+          const s = el('select', { id, 'aria-label': `Qué dato hay en la columna ${x.titulo}` });
+          s.append(el('option', { value: 'ignorar', text: 'No usar esta columna' }));
+          roles.forEach((r) => s.append(el('option', { value: r, text: ROLES[r].nombre })));
+          s.value = roles.includes(x.rol) ? x.rol : 'ignorar';
+          s.addEventListener('change', () => {
+            if (s.value !== 'ignorar' && s.value !== 'lecturas') h.columnas.forEach((o) => { if (o !== x && o.rol === s.value) o.rol = 'ignorar'; });
+            x.rol = s.value;
+            pintarHoja(h);
+          });
+          celda = s;
+        }
+        tb.append(el('tr', {}, el('td', { text: x.titulo === `Columna ${x.letra}` ? x.titulo : `${x.letra} · ${x.titulo}` }), el('td', {}, celda)));
+      });
+      det.append(el('div', { class: 'tabla' }, el('table', { class: 'mapa' },
+        el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Columna del archivo' }), el('th', { scope: 'col', text: 'Qué dato es' }))), tb)));
+      c.append(det);
+    }
+    if (foco && $(foco)) $(foco).focus();
+  }
+
+  // ---------- Paso 4: resultado ----------
+  const COLOR = { rojo: 'var(--bad)', ambar: 'var(--warn)', verde: 'var(--ok)', gris: '#5f5f6b' };
+  const COLOR_SVG = { rojo: '#ff5a5f', ambar: '#ffb829', verde: '#2bb673', gris: '#9a9a9a' };
+  const LECTOR = { rojo: 'mal', ambar: 'en alerta', verde: 'va bien', gris: 'sin color' };
+  const ORDEN = { rojo: 0, ambar: 1, verde: 2, gris: 3 };
+  const valorDe = (it) => (it.tipo === 'cce' ? (it.n ? `${it.conformes} de ${it.n} conformes` : 'sin veredicto') : it.tipo === 'cci' ? (it.cv == null ? 'pocas lecturas' : `CV ${fmt(it.cv, 1, 1)} %`) : it.actual == null ? 'sin dato' : `${fmt(it.actual, it.unidad ? 1 : 2, it.unidad ? 1 : 0)}${it.unidad ? ' %' : ''}`);
+  const conUnidad = (it, v) => `${fmt(v, it.unidad || it.tipo === 'cci' ? 1 : 2, it.unidad || it.tipo === 'cci' ? 1 : 0)}${it.unidad || it.tipo === 'cci' ? ' %' : ''}`;
+
+  $('ver').addEventListener('click', () => {
+    const listas = hojas.filter((h) => h.tipo !== 'nada' && !faltan(h).length && h.extra?.regs.length);
+    if (!listas.length) { $('e-revision').textContent = hojas.every((h) => h.tipo === 'nada' && (h.motivo || h.repetida)) ? 'Este archivo no trae lecturas de control, indicadores ni control externo que podamos analizar. Arriba dice qué es cada hoja.' : 'No hay ninguna hoja lista para analizar. Elige qué dato tiene cada columna o prueba con el ejemplo.'; return; }
+    $('e-revision').textContent = '';
+    const control = listas.filter((h) => h.tipo === 'control').flatMap((h) => h.extra.regs);
+    const inds = listas.filter((h) => h.tipo === 'indicadores').flatMap((h) => h.extra.regs);
+    const items = [...(inds.length ? analizarIndicadores(inds, sentidos) : []), ...(control.length ? analizarControl(control) : []), ...listas.filter((h) => h.tipo === 'cce').map(analizarCce)];
+    if (/[?&]prueba\b/.test(location.search)) Object.assign(window, { __items: items, __control: control }); // solo para comparar con el cálculo de referencia
+    pintarResultado(items);
+    ir(4);
+  });
+
+  function pintarResultado(items) {
+    const meses = [...new Set(items.map((it) => it.mesActual).filter((k) => k != null))].sort((a, b) => a - b);
+    const hayCce = items.some((it) => it.tipo === 'cce');
+    $('mes-analizado').textContent = [meses.length ? `Mes analizado: ${meses.map(mesLargo).join(' y ')}. Cada dato se compara con los meses anteriores de tu propio archivo.` : '',
+      hayCce ? 'El control externo se juzga con el criterio que trae cada hoja.' : ''].filter(Boolean).join(' ');
+
+    const orden = [...items].sort((a, b) => ORDEN[a.estado] - ORDEN[b.estado]);
+    const MAX = 12;
+    $('semaforo').replaceChildren(...orden.slice(0, MAX).map((it) => el('li', {},
+      el('span', { class: 'dot', style: `background:${COLOR[it.estado]}` }),
+      el('span', {}, it.nombre, el('span', { class: 'solo-lector', text: ` (${LECTOR[it.estado]})` })),
+      el('span', { class: 'valor', text: valorDe(it) }))));
+    $('semaforo-mas').hidden = orden.length <= MAX;
+    $('semaforo-mas').textContent = `Y ${orden.length - MAX} más.`;
+
+    // Tendencia: se elige cualquier serie con al menos 2 meses; empieza por la más preocupante.
+    const conSerie = orden.filter((it) => it.serie.length >= 2);
+    const sel = $('serie');
+    sel.replaceChildren(...conSerie.map((it, i) => el('option', { value: String(i), text: it.tipo === 'cci' ? `CV de ${it.nombre}` : it.nombre })));
+    sel.onchange = () => dibujar(conSerie[+sel.value]);
+    sel.closest('.bloque').hidden = !conSerie.length;
+    if (conSerie.length) dibujar(conSerie[0]);
+
+    const dia = (r) => (r.dia ? `${r.dia} ${mesCorto(r.mes)}` : mesCorto(r.mes));
+    const aberr = items.filter((it) => it.tipo === 'cci').flatMap((it) => [
+      ...it.reglas.map((w) => ({ fecha: dia(w.desde) === dia(w.hasta) ? dia(w.hasta) : `${dia(w.desde)} a ${dia(w.hasta)}`, grupo: it.nombre, valor: w.hasta.valor, por: `Regla ${w.regla}: ${w.texto} (error ${w.error})` })),
+      ...it.aberrantes.map((a) => ({ fecha: dia(a), grupo: it.nombre, valor: a.valor, por: a.reglas.join(' y ') })),
+    ]);
+    $('bloque-aberrantes').hidden = !items.some((it) => it.tipo === 'cci');
+    const MAXA = 10;
+    $('aberrantes').replaceChildren(...(aberr.length ? aberr.slice(0, MAXA).map((a) => el('tr', {},
+      el('td', { text: a.fecha }),
+      el('td', { text: a.grupo }),
+      el('td', { class: 'num', text: fmt(a.valor, 4) }),
+      el('td', { text: a.por }))) : [el('tr', {}, el('td', { colSpan: 4, text: 'No encontramos valores aberrantes ni reglas de Westgard rotas en el mes.' }))]));
+    $('aberrantes-mas').hidden = aberr.length <= MAXA;
+    $('aberrantes-mas').textContent = `Y ${aberr.length - MAXA} más.`;
+
+    // Control externo: primero los no conformes, después lo que la hoja tiene inconsistente.
+    const cceItems = items.filter((it) => it.tipo === 'cce');
+    const resultadoCce = (f) => f.sdi !== undefined ? `SDI ${fmt(f.sdi)} · sesgo ${fmt(f.sesgo)} %${f.meta != null ? ` (meta ${fmt(f.meta)} %)` : ''}` : f.conc != null ? `${f.resultado ? `${f.resultado} · ` : ''}concordancia ${fmt(f.conc)} %` : `${f.resultado || '—'}${f.referencia ? ` (referencia: ${f.referencia})` : ''}`;
+    const porQueNc = (f) => f.sdi !== undefined ? [f.okSdi === false ? '|SDI| de 2 o más' : '', f.okSesgo === false ? 'sesgo por encima de la meta' : ''].filter(Boolean).join(' y ') : 'La hoja lo marca NC';
+    const filasCce = cceItems.flatMap((it) => [
+      ...it.filas.filter((f) => f.veredicto === 'NC').map((f) => ({ hoja: it.hoja, analito: f.nombre, res: resultadoCce(f), por: `No conforme: ${porQueNc(f)}${f.avisos.length ? `. Revisa: ${f.avisos.join('; ')}` : ''}` })),
+      ...it.filas.filter((f) => f.veredicto !== 'NC' && f.avisos.length).map((f) => ({ hoja: it.hoja, analito: f.nombre, res: resultadoCce(f), por: `Revisa: ${f.avisos.join('; ')}` })),
+      ...it.avisosHoja.map((t) => ({ hoja: it.hoja, analito: '—', res: '—', por: `Revisa: ${t}` })),
+    ]);
+    $('bloque-cce').hidden = !cceItems.length;
+    const MAXC = 12;
+    $('cce').replaceChildren(...(filasCce.length ? filasCce.slice(0, MAXC).map((a) => el('tr', {}, el('td', { text: a.hoja }), el('td', { text: a.analito }), el('td', { text: a.res }), el('td', { text: a.por })))
+      : [el('tr', {}, el('td', { colSpan: 4, text: 'Todos los resultados del control externo son conformes y la hoja cuadra.' }))]));
+    $('cce-mas').hidden = filasCce.length <= MAXC;
+    $('cce-mas').textContent = `Y ${filasCce.length - MAXC} más.`;
+
+    const conc = conclusiones(items);
+    $('titulo-conclusiones').textContent = conc.length === 1 ? 'Conclusión' : `${conc.length} conclusiones`;
+    $('conclusiones').replaceChildren(...conc.map((t) => el('li', { text: t })));
+  }
+
+  function conclusiones(items) {
+    const out = [];
+    const graves = items.filter((it) => it.estado === 'rojo' || it.estado === 'ambar').sort((a, b) => ORDEN[a.estado] - ORDEN[b.estado] || (b.reglas?.length || 0) - (a.reglas?.length || 0) || (b.aberrantes?.length || 0) - (a.aberrantes?.length || 0));
+    for (const it of graves) {
+      if (it.tipo === 'cce') {
+        const nc = [...new Set(it.filas.filter((f) => f.veredicto === 'NC').map((f) => f.nombre))];
+        let t = `En la hoja «${it.hoja}» del control externo, ${it.conformes} de ${it.n} resultados son conformes`;
+        t += nc.length ? `; no conformes: ${nc.slice(0, 4).join(', ')}${nc.length > 4 ? ` y ${nc.length - 4} más` : ''}.` : '.';
+        const aviso = it.filas.flatMap((f) => f.avisos.map((a) => `${f.nombre}: ${a}`))[0] || it.avisosHoja[0];
+        if (aviso) t += ` Revisa la hoja: ${aviso}.`;
+        out.push(t);
+      } else if (it.tipo === 'ind') {
+        const verbo = it.anterior == null ? 'quedó en' : it.actual > it.anterior ? 'subió a' : it.actual < it.anterior ? 'bajó a' : 'se mantuvo en';
+        let t = `${it.nombre} ${verbo} ${conUnidad(it, it.actual)} en ${mesLargo(it.mesActual)}`;
+        t += it.meta != null ? `; tu meta es ${conUnidad(it, it.meta)}.` : `; tu promedio de los meses anteriores es ${conUnidad(it, it.prom)}.`;
+        if (it.racha >= 3) t += ` Lleva ${it.racha} meses seguidos empeorando.`;
+        out.push(t);
+      } else if (it.reglas.length) {
+        const w = it.reglas[0], otras = it.reglas.slice(1).map((x) => x.regla);
+        const accion = w.regla === 'R-4s' ? 'Revisa la técnica, el pipeteo y el estado del equipo.' : 'Revisa la calibración, el reactivo y el material de control.';
+        out.push(`${it.nombre} rompió la regla ${w.regla}${otras.length ? ` (y también ${otras.join(', ')})` : ''}: ${w.texto}. Indica un error ${w.error}. ${accion}`);
+      } else {
+        const k = it.aberrantes.length, cv = `${fmt(it.cv, 1, 1)} %`, meta = `${fmt(it.meta, 1, 1)} %`;
+        const varios = `${k} valor${k === 1 ? '' : 'es'} aberrante${k === 1 ? '' : 's'}`;
+        let t = !k && it.estado === 'ambar' ? `El CV de ${it.nombre} (${cv}) quedó un poco por encima de tu meta de ${meta}. La diferencia puede ser variación normal: vigílalo el próximo mes.`
+          : !k ? `El CV de ${it.nombre} subió a ${cv} y supera tu meta de ${meta}, calculada con tus meses anteriores.`
+          : it.cv > it.meta ? `${it.nombre} tuvo ${varios} en el mes y su CV (${cv}) supera tu meta de ${meta}, calculada con tus meses anteriores.`
+          : `${it.nombre} tuvo ${varios} en el mes; su CV (${cv}) sigue dentro de tu meta de ${meta}.`;
+        if (it.cvSin != null) t += ` Sin esos valores, el CV sería ${fmt(it.cvSin, 1, 1)} %.`;
+        out.push(t);
+      }
+      if (out.length === 3) return out;
+    }
+    // Lo que va bien: el indicador que más mejoró frente al mes anterior.
+    const mejoras = items.filter((it) => it.tipo === 'ind' && it.estado === 'verde' && it.anterior != null && it.dir && (it.dir === 'sube' ? it.actual > it.anterior : it.actual < it.anterior))
+      .sort((a, b) => Math.abs(b.actual - b.anterior) / (Math.abs(b.anterior) || 1) - Math.abs(a.actual - a.anterior) / (Math.abs(a.anterior) || 1));
+    for (const it of mejoras) {
+      out.push(`${it.nombre} mejoró: pasó de ${conUnidad(it, it.anterior)} a ${conUnidad(it, it.actual)}${it.meta != null ? ` y cumple tu meta de ${conUnidad(it, it.meta)}` : ''}.`);
+      if (out.length === 3) return out;
+    }
+    const verdesCci = items.filter((it) => it.tipo === 'cci' && it.estado === 'verde');
+    if (verdesCci.length && out.length < 3) out.push(verdesCci.length === 1 ? `${verdesCci[0].nombre} tiene el CV dentro de tu meta y sin valores aberrantes en el mes.` : `${verdesCci.length} combinaciones de analito y nivel tienen el CV dentro de tu meta y sin valores aberrantes en el mes.`);
+    const verdesCce = items.filter((it) => it.tipo === 'cce' && it.estado === 'verde');
+    if (verdesCce.length && out.length < 3) out.push(verdesCce.length === 1 ? `En la hoja «${verdesCce[0].hoja}» del control externo todos los resultados son conformes.` : `${verdesCce.length} hojas del control externo tienen todos los resultados conformes.`);
+    const grises = items.filter((it) => it.estado === 'gris');
+    if (grises.length && out.length < 3) out.push(`${grises[0].nombre} quedó sin color: ${grises[0].motivoGris}.${grises.length > 1 ? ` Otros ${grises.length - 1} dato${grises.length === 2 ? '' : 's'} tampoco tienen color.` : ''}`);
+    return out.slice(0, 3);
+  }
+
+  function dibujar(it) {
+    const svg = $('grafica'), NS = 'http://www.w3.org/2000/svg';
+    const s = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+    const pts = it.serie, ref = it.tipo === 'cci' ? it.meta : it.meta ?? it.prom;
+    const refNombre = it.tipo === 'cci' ? 'Tu meta de CV' : it.meta != null ? 'Tu meta' : 'Tu promedio anterior';
+    const vals = pts.map((p) => p.v).concat(ref != null ? [ref] : []);
+    let lo = menor(vals), hi = mayor(vals);
+    if (lo === hi) { lo -= Math.abs(lo) * 0.1 || 1; hi += Math.abs(hi) * 0.1 || 1; }
+    const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
+    if (lo < 0 && menor(vals) >= 0) lo = 0;
+    const X0 = 52, X1 = 390, Y0 = 14, Y1 = 150;
+    const k0 = pts[0].k, k1 = pts[pts.length - 1].k;
+    const x = (k) => (k1 === k0 ? (X0 + X1) / 2 : X0 + ((k - k0) / (k1 - k0)) * (X1 - X0));
+    const y = (v) => Y1 - ((v - lo) / (hi - lo)) * (Y1 - Y0);
+    const hijos = [];
+    const decs = hi - lo < 5 ? 1 : 0;
+    for (const f of [0, 0.5, 1]) {
+      const v = lo + (hi - lo) * f, yy = y(v);
+      hijos.push(s('line', { x1: X0, y1: yy, x2: X1, y2: yy, stroke: '#24242e', 'stroke-width': 1 }));
+      const tx = s('text', { x: 0, y: yy + 4, fill: '#9a9a9a', 'font-size': 11, 'font-family': 'Inter, system-ui, sans-serif' }); tx.textContent = fmt(v, decs, decs); hijos.push(tx);
+    }
+    for (const [k, anchor] of [[k0, 'start'], [k1, 'end']]) {
+      const tx = s('text', { x: k0 === k1 ? x(k) : anchor === 'start' ? X0 : X1, y: 172, 'text-anchor': k0 === k1 ? 'middle' : anchor, fill: '#9a9a9a', 'font-size': 11, 'font-family': 'Inter, system-ui, sans-serif' });
+      tx.textContent = mesCorto(k); hijos.push(tx);
+      if (k0 === k1) break;
+    }
+    if (ref != null) hijos.push(s('line', { x1: X0, y1: y(ref), x2: X1, y2: y(ref), stroke: '#2bb673', 'stroke-width': 1.5, 'stroke-dasharray': '4 4' }));
+    hijos.push(s('polyline', { fill: 'none', stroke: '#a78bff', 'stroke-width': 2.2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', points: pts.map((p) => `${x(p.k).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ') }));
+    pts.forEach((p, i) => hijos.push(s('circle', { cx: x(p.k), cy: y(p.v), r: i === pts.length - 1 ? 4.5 : 2.5, fill: i === pts.length - 1 ? COLOR_SVG[it.estado] : '#a78bff' })));
+    svg.replaceChildren(...hijos);
+    const titulo = it.tipo === 'cci' ? `CV de ${it.nombre}` : it.nombre;
+    svg.setAttribute('aria-label', `${titulo}: de ${conUnidad(it, pts[0].v)} en ${mesLargo(k0)} a ${conUnidad(it, pts[pts.length - 1].v)} en ${mesLargo(k1)}.${ref != null ? ` ${refNombre}: ${conUnidad(it, ref)}.` : ''}`);
+    $('leyenda').replaceChildren(el('span', { style: 'color:#a78bff', text: it.tipo === 'cci' ? 'CV de cada mes' : 'Tu laboratorio' }),
+      ...(ref != null ? [el('span', { style: 'color:#2bb673', text: `${refNombre} ${conUnidad(it, ref)}` })] : []));
+  }
+
+  // Autoprueba de los cálculos: escribe en la consola solo si algo falla.
+  (function autoprueba() {
+    const ok = (c, m) => console.assert(c, 'Autoprueba: ' + m);
+    const casi = (a, b, t = 1e-3) => Math.abs(a - b) < t;
+    ok(casi(media([2, 4, 4, 4, 5, 5, 7, 9]), 5) && casi(de([2, 4, 4, 4, 5, 5, 7, 9]), 2.138), 'media y desviación estándar');
+    ok(casi(cvDe([10, 12, 14]), 16.667), 'coeficiente de variación');
+    ok(gCritico(10) === 2.29 && gCritico(6) === null && casi(gCritico(32), 2.9364), 'valor crítico de Grubbs');
+    const reglasDe = (xs, d = 0) => westgard(xs, 100, 10, d).map((w) => w.regla).join();
+    ok(reglasDe([100, 125, 123]) === '2-2s' && reglasDe([100, 125, 76]) === 'R-4s' && reglasDe([100, 112, 113, 111, 114]) === '4-1s' && reglasDe([99, 98, 97, 96, 95, 96, 97, 98, 99, 95]) === '10x' && reglasDe([100, 125, 123], 3) === '' && reglasDe([100, 105, 95, 110, 90]) === '', 'reglas de Westgard');
+    ok(casi(fCdf(1, 10, 10), 0.5, 1e-6) && casi(fCdf(1.6388, 19, 200), 0.95, 1e-3) && casi(1 - fCdf((2.6 / 2.1) ** 2, 19, 220), 0.0762, 1e-3), 'prueba F');
+    ok(grubbs([10, 11, 9, 10, 12, 10, 11, 9, 10, 100]).join() === '9' && grubbs([10, 11, 9, 10, 12, 10]).length === 0, 'prueba de Grubbs');
+    ok(nivelDeTitulo('Control \nNivel 1') === '1' && nivelDeTitulo('Nivel bajo') === 'bajo' && nivelDeTitulo('Control 3') === '3' && nivelDeTitulo('IDE Control 1') === null && nivelDeTitulo('Nivel') === null, 'columnas de nivel');
+    ok(filaTitulos([['Datos del equipo', null, 'Material:', 'X'], ['Lote', 'Fecha inicio', 'Media'], [1, 2, 3], ['FECHA', 'Control Nivel 1', 'Control Nivel 2', 'Válido (S/N)'], [1, 2, 3, 'SI']]) === 3, 'fila de títulos por puntaje');
+    ok(lotesDeTabla([['N', 'Lote', 'Fecha de inicio'], [1, 'A', '01/02/2026'], [1, 'B', '01/02/2026'], [2, 'C', '25/03/2026'], [null, null, null]], -1).todos.length === 2, 'tabla de lotes');
+    const porNivel = lotesDeTabla([['Lote', 'Fecha Inicio'], ['X1 I', '01/03/2026'], ['X1 II', '01/03/2026'], ['X2 I', '31/08/2026'], [null, null]], -1, 2).porNivel;
+    ok(porNivel['1'].length === 2 && porNivel['2'].length === 1, 'lotes por nivel con sufijo');
+    const porOrden = lotesDeTabla([['Lote', 'Fecha Inicio'], ['A', '01/03/2026'], ['B', '01/03/2026'], ['C', '31/08/2026'], ['', null]], -1, 2).porNivel;
+    ok(porOrden['1'].length === 2 && porOrden['2'].length === 1, 'lotes por nivel por orden');
+    ok(aFecha(new Date(1900, 2, 15)).k === null && aFecha(new Date(1900, 2, 15)).dia === 15, 'fecha con año 1900');
+    ok(aNumero('3,1') === 3.1 && aNumero('1.234,5') === 1234.5 && aNumero('84 %') === 84 && aNumero('abc') === null, 'lectura de números');
+    const nov = 2026 * 12 + 10;
+    ok(aFecha('03/11/2026').k === nov && aFecha('03/11/2026').dia === 3 && aFecha('2026-11').k === nov && aFecha('nov-2026').k === nov && aFecha('Noviembre').k === null && aFecha('Paciente') === null, 'lectura de fechas');
+    const prev = Array.from({ length: 20 }, (_, i) => ({ analito: 'A', nivel: '1', lote: '', mes: nov - 1, valor: i % 2 ? 101 : 99 }));
+    const act = [100, 100, 101, 99, 100, 110, 100].map((valor) => ({ analito: 'A', nivel: '1', lote: '', mes: nov, valor }));
+    const r = analizarControl([...prev, ...act])[0];
+    ok(r.aberrantes.length === 1 && r.aberrantes[0].valor === 110 && r.aberrantes[0].reglas.length === 2 && casi(r.meta, 1.0259, 1e-3), 'regla 1-3s, Grubbs y meta de CV');
+    if (window.XLSX) {
+      const dias = Array.from({ length: 8 }, (_, i) => [null, `0${i + 1}/02/2026`, 90 + i]);
+      const simple = (filas) => { const h = prepararHoja('Hoja1', XLSX.utils.aoa_to_sheet(filas), 0), e = h.tipo === 'control' ? extraer(h) : { regs: [] }; return `${h.tipo} ${e.regs.length} ${e.regs[0]?.analito}`; };
+      ok(simple([['PLAQUETAS', 'Columna1', 'Columna2'], ...dias]) === 'control 8 PLAQUETAS', 'analito escrito solo en el título');
+      ok(simple([[null, 'Fecha', 'GLUCOSA'], ...dias]) === 'control 8 GLUCOSA' && simple([['Analito', 'Fecha', 'Valor'], ['UREA', ...dias[0].slice(1)], ...dias.slice(1)]) === 'control 8 UREA', 'analito en el título de los valores o en la primera fila');
+      const fechas = dias.map((f) => f[1]), nums = dias.map((f) => f[2]);
+      ok(simple([['Fecha', 'GLUCOSA', 'UREA'], ...fechas.map((f, i) => [f, nums[i], 40 + i])]) === 'control 16 GLUCOSA', 'un analito por columna');
+      ok(simple([['Analito', ...fechas], ['GLUCOSA', ...nums], ['Media', ...nums]]) === 'control 8 GLUCOSA' && simple([['Fecha', ...fechas], ['GLUCOSA', ...nums]]) === 'control 8 GLUCOSA', 'fechas hacia la derecha');
+      ok(simple([['Analito', ...nums.map(() => 'UREA')], ['Fecha', ...fechas], ['Valor', ...nums]]) === 'control 8 UREA', 'tabla girada');
+      ok(prepararHoja('H', XLSX.utils.aoa_to_sheet([['Indicador', 'ene-2026', 'feb-2026', 'mar-2026'], ['Rechazo', 2, 3, 2]]), 0).tipo === 'indicadores', 'indicadores con los meses en columnas');
+      ok(simple([[null, 'Mes', 'Rechazo'], [null, '01/2026', 2], [null, '02/2026', 3], [null, '03/2026', 2]]) === 'nada 0 undefined', 'un valor por mes no es control interno');
+      const hoja = XLSX.utils.aoa_to_sheet([['MUESTRA', 'CICLO', 'ANALITO', 'DESEMPEÑO'], [null, null, null, 'SDI', '%SESGO', 'META', 'SDI', 'SESGO'], [], ['EQUIPO A'],
+        [1, 1, 'GLUCOSA', 0.5, 1.2, 3.4, 'C', 'C'], [null, null, 'BUN', '-1,1', -13.94, 13.7, 'C', 'C'], [null, null, 'CREAT', 2.4, 4, 5.9, 'NC', 'C'],
+        ['Total de pruebas evaluadas', null, null, 3, 'CONFORME', null, null, 2, 'NO CONFORME', null, null, 1]]);
+      const x = leerCce(hoja), y = x && analizarCce({ nombre: 'P', cce: x });
+      ok(x?.variante === 'cuanti' && x.filas.length === 3 && x.filas[0].seccion === 'EQUIPO A' && x.filas[1].veredicto === 'NC' && x.filas[1].avisos.length === 1 && x.filas[2].veredicto === 'NC' && y.conformes === 1 && y.avisosHoja.length === 1, 'control externo con SDI y sesgo');
+    }
+  })();
+})();
+</script>
+</body>
+</html>

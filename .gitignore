@@ -1,0 +1,15 @@
+node_modules/
+# Claves
+.env*
+*.pem
+*.key
+signing_keys.json
+# Datos de laboratorios: nunca se suben. El ejemplo inventado es la única excepción.
+*.xls
+*.xlsx
+*.xlsm
+*.csv
+*.dump
+*.bak
+!demo/ejemplo.xlsx
+~$*
